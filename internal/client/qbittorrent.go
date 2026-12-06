@@ -56,7 +56,8 @@ func (c *QBitClient) AddTorrent(torrentData []byte, name string, opts map[string
 
 	options := qbtOpts.Prepare()
 
-	return c.client.AddTorrentFromMemory(torrentData, options)
+	_, err := c.client.AddTorrentFromMemory(torrentData, options)
+	return err
 }
 
 func (c *QBitClient) GetFreeSpace() (uint64, error) {
