@@ -20,41 +20,39 @@ on:
 env:
   REGISTRY: ghcr.io
   REGISTRY_IMAGE: ghcr.io/${{ github.repository }}
-  GO_VERSION: '1.27'
 
 permissions:
   contents: write
   packages: write
 
 jobs:
-  # Commented out until we add tests
-  # test:
-  #   strategy:
-  #     fail-fast: true
-  #     matrix:
-  #       os: [ ubuntu-latest, macos-latest, windows-latest ]
-  #   name: Test ${{ matrix.os }}
-  #   runs-on: ${{ matrix.os }}
-  #   steps:
-  #     - name: Checkout
-  #       uses: actions/checkout@v7
-  #       with:
-  #         fetch-depth: 0
-  #
-  #     - name: Set up Go
-  #       uses: actions/setup-go@v7
-  #       with:
-  #         go-version: ${{ env.GO_VERSION }}
-  #         cache: true
-  #
-  #     - name: Run Tests
-  #       run: go test ./...
+  test:
+    name: Test ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race ./...
 
   goreleaserbuild:
     name: Build distribution binaries
     runs-on: ubuntu-latest
-    # Remove dependency on test job
-    # needs: [ test ]
+    needs: [ test ]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -64,7 +62,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Run GoReleaser build
@@ -112,8 +110,7 @@ jobs:
           - linux/arm/v6
           - linux/arm/v7
           - linux/arm64
-    # Remove dependency on test job
-    # needs: [ test ]
+    needs: [ test ]
     steps:
       - name: Checkout
         uses: actions/checkout@v7

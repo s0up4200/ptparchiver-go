@@ -23,3 +23,7 @@ Default six-role triage vocabulary (`needs-triage`, `needs-info`, `ready-for-age
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+## Check
+
+Run `go vet ./...` and `go test -race ./...` before you commit. The test job in `.github/workflows/release.yml` gates the release and Docker builds.

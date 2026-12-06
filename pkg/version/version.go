@@ -1,14 +1,14 @@
 package version
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"runtime/debug"
 	"strings"
 	"time"
-
-	"os/exec"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/rs/zerolog/log"
@@ -22,85 +22,61 @@ var (
 )
 
 const (
+	GitHubAPIURL   = "https://api.github.com"
 	defaultTimeout = 10 * time.Second
-	apiURLFormat   = "https://api.github.com/repos/%s/%s/releases/latest"
 )
 
-// Initialize sets up version information if not already set
+type UpdateStatus int
+
+const (
+	_ UpdateStatus = iota
+	UpToDate
+	UpdateAvailable
+	DevBuild
+)
+
+type metadata struct {
+	Version string
+	Commit  string
+	Date    string
+	BuiltBy string
+}
+
 func Initialize() {
-	if Version == "" {
-		Version = getVersion()
-	}
-	if Commit == "" {
-		Commit = getCommit()
-	}
-	if Date == "" {
-		Date = getBuildDate()
-	}
-	if BuiltBy == "" {
-		BuiltBy = getBuiltBy()
-	}
+	info, _ := debug.ReadBuildInfo()
+	resolved := resolveBuildInfo(metadata{Version: Version, Commit: Commit, Date: Date, BuiltBy: BuiltBy}, info)
+	Version, Commit, Date, BuiltBy = resolved.Version, resolved.Commit, resolved.Date, resolved.BuiltBy
 }
 
-func getVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		if info.Main.Version != "" && info.Main.Version != "(devel)" {
-			return info.Main.Version
+func resolveBuildInfo(injected metadata, info *debug.BuildInfo) metadata {
+	var mainVersion string
+	settings := map[string]string{}
+	if info != nil {
+		mainVersion = info.Main.Version
+		for _, s := range info.Settings {
+			settings[s.Key] = s.Value
 		}
 	}
-	return "dev"
-}
-
-func getCommit() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, setting := range info.Settings {
-			if setting.Key == "vcs.revision" {
-				if len(setting.Value) >= 7 {
-					return setting.Value[:7]
-				}
-				return setting.Value
-			}
-		}
-	}
-	return "none"
-}
-
-func getBuildDate() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, setting := range info.Settings {
-			if setting.Key == "vcs.time" {
-				return setting.Value
-			}
-		}
-		return time.Now().UTC().Format(time.RFC3339)
-	}
-	return "unknown"
-}
-
-func getBuiltBy() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, setting := range info.Settings {
-			if setting.Key == "vcs.username" {
-				return setting.Value
-			}
-		}
+	if mainVersion == "(devel)" {
+		mainVersion = ""
 	}
 
-	output, err := exec.Command("git", "config", "--get", "user.name").Output()
-	if err == nil && len(output) > 0 {
-		return strings.TrimSpace(string(output))
-	}
+	revision := settings["vcs.revision"]
+	revision = revision[:min(len(revision), 7)]
 
-	return "unknown"
+	return metadata{
+		Version: cmp.Or(injected.Version, mainVersion, "dev"),
+		Commit:  cmp.Or(injected.Commit, revision, "none"),
+		Date:    cmp.Or(injected.Date, settings["vcs.time"], "unknown"),
+		BuiltBy: cmp.Or(injected.BuiltBy, "unknown"),
+	}
 }
 
-// CheckForUpdates checks GitHub for the latest release version and logs the results
-func CheckForUpdates(org, repo string) error {
+func CheckForUpdates(ctx context.Context, apiURL, org, repo string) (UpdateStatus, error) {
 	if org == "" || repo == "" {
-		return fmt.Errorf("organization and repository names are required")
+		return 0, fmt.Errorf("organization and repository names are required")
 	}
 
-	// Show current version using structured logging
 	logEvent := log.Info()
 
 	if Version != "" {
@@ -119,10 +95,10 @@ func CheckForUpdates(org, repo string) error {
 	logEvent.Msg(fmt.Sprintf("%s version info", repo))
 
 	client := &http.Client{Timeout: defaultTimeout}
-	url := fmt.Sprintf(apiURLFormat, org, repo)
-	req, err := http.NewRequest("GET", url, nil)
+	url := fmt.Sprintf("%s/repos/%s/%s/releases/latest", strings.TrimSuffix(apiURL, "/"), org, repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return fmt.Errorf("creating request: %w", err)
+		return 0, fmt.Errorf("creating request: %w", err)
 	}
 
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
@@ -130,12 +106,12 @@ func CheckForUpdates(org, repo string) error {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("checking updates: %w", err)
+		return 0, fmt.Errorf("checking updates: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GitHub API request failed: %s", resp.Status)
+		return 0, fmt.Errorf("GitHub API request failed: %s", resp.Status)
 	}
 
 	var release struct {
@@ -144,10 +120,9 @@ func CheckForUpdates(org, repo string) error {
 		HTMLURL     string    `json:"html_url"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return fmt.Errorf("failed to parse GitHub response: %w", err)
+		return 0, fmt.Errorf("failed to parse GitHub response: %w", err)
 	}
 
-	// Skip version comparison for dev versions
 	if Version == "dev" {
 		log.Info().
 			Str("current", Version).
@@ -155,21 +130,20 @@ func CheckForUpdates(org, repo string) error {
 			Time("publishedAt", release.PublishedAt).
 			Str("updateUrl", release.HTMLURL).
 			Msg("development version - skipping update check")
-		return nil
+		return DevBuild, nil
 	}
 
 	latestVersion := strings.TrimPrefix(release.TagName, "v")
 	currentVersion := strings.TrimPrefix(Version, "v")
 
-	// Parse versions using semver
 	currentVer, err := semver.NewVersion(currentVersion)
 	if err != nil {
-		return fmt.Errorf("invalid current version format: %w", err)
+		return 0, fmt.Errorf("invalid current version format: %w", err)
 	}
 
 	latestVer, err := semver.NewVersion(latestVersion)
 	if err != nil {
-		return fmt.Errorf("invalid latest version format: %w", err)
+		return 0, fmt.Errorf("invalid latest version format: %w", err)
 	}
 
 	if currentVer.LessThan(latestVer) {
@@ -179,11 +153,11 @@ func CheckForUpdates(org, repo string) error {
 			Time("publishedAt", release.PublishedAt).
 			Str("updateUrl", release.HTMLURL).
 			Msg("update available")
-	} else {
-		log.Info().
-			Time("publishedAt", release.PublishedAt).
-			Msg("you are running the latest version")
+		return UpdateAvailable, nil
 	}
 
-	return nil
+	log.Info().
+		Time("publishedAt", release.PublishedAt).
+		Msg("you are running the latest version")
+	return UpToDate, nil
 }
