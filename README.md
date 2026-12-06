@@ -62,7 +62,7 @@ Requires Go to be installed. Get it from [here](https://go.dev/dl/).
 ```bash
 git clone https://github.com/s0up4200/ptparchiver-go.git
 cd ptparchiver-go
-go build -o ptparchiver ./cmd/archiver
+go build -o ptparchiver ./cmd/ptparchiver
 ```
 
 ### Installing using Go
@@ -119,7 +119,7 @@ baseUrl: https://passthepopcorn.me
 
 # Define qBittorrent clients
 qbittorrent:
-  seedbox1:
+  qbit1:
     url: http://localhost:8080
     username: admin
     password: adminadmin
@@ -128,11 +128,11 @@ qbittorrent:
 
 # Define rTorrent clients
 rtorrent:
-  remote_server:
+  rtorrent1:
     url: http://mydomain.com/rutorrent/plugins/httprpc/action.php # Remote ruTorrent XMLRPC endpoint
     basicUser: "" # Optional HTTP basic auth username
     basicPass: "" # Optional HTTP basic auth password
-  local_server:
+  rtorrent2:
     url: https://127.0.0.1/rutorrent/plugins/httprpc/action.php # Local ruTorrent XMLRPC endpoint
 
 # Define Deluge clients
@@ -179,14 +179,14 @@ interval: 360 # Minutes between fetch attempts when running as a service (defaul
 
 - `size`: Total storage allocation for this container. This is used by PTP to track total allocation, not for local space management.
 - `maxStalled`: When this many torrents in the container have stalled downloads (not uploads), the client will stop fetching new torrents until some complete or are removed. A download is considered stalled when it cannot progress due to no available peers. This setting works with qBittorrent and rTorrent containers but has no effect on Deluge or watchDir containers.
-- `category`: Category/label to assign to downloaded torrents (works with all clients)
+- `category`: Category/label to assign to downloaded torrents (qBittorrent, rTorrent, and Deluge; ignored for watchDir containers)
 - `tags`: Optional tags to assign to downloaded torrents (qBittorrent only)
 - `client`: Which torrent client configuration to use for this container (required for qBittorrent, rTorrent, and Deluge containers)
 - `watchDir`: Directory to save .torrent files to (required for watchDir containers)
-- `startPaused`: Add torrents in a stopped/paused state (optional, works with all clients)
+- `startPaused`: Add torrents in a stopped/paused state (optional; qBittorrent, rTorrent, and Deluge; ignored for watchDir containers)
 - `addPaused`: Alias for startPaused for backward compatibility
 
-You must specify either `client` for qBittorrent/rTorrent/Deluge or `watchDir` for watch directory mode. The two modes cannot be used together in the same container.
+You must specify either `client` for qBittorrent/rTorrent/Deluge or `watchDir` for watch directory mode. If a container sets both, ptparchiver saves its torrents to `watchDir`.
 
 ### Space Management
 

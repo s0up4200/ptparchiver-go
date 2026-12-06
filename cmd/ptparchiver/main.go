@@ -368,5 +368,6 @@ func formatDuration(d time.Duration) string {
 }
 
 func runVersion(cmd *cobra.Command, args []string) error {
-	return version.CheckForUpdates("s0up4200", "ptparchiver-go")
+	_, err := version.CheckForUpdates(cmd.Context(), version.GitHubAPIURL, "s0up4200", "ptparchiver-go")
+	return err
 }
