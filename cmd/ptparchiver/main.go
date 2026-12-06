@@ -12,7 +12,7 @@ import (
 	"github.com/s0up4200/ptparchiver-go/internal/config"
 	"github.com/s0up4200/ptparchiver-go/pkg/version"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func init() {

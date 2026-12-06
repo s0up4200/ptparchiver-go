@@ -1,5 +1,5 @@
 # build app
-FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS app-builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS app-builder
 RUN apk add --no-cache git tzdata
 
 ENV SERVICE=ptparchiver
