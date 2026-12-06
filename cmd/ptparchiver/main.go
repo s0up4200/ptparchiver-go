@@ -12,7 +12,6 @@ import (
 	"github.com/s0up4200/ptparchiver-go/internal/config"
 	"github.com/s0up4200/ptparchiver-go/pkg/version"
 	"github.com/spf13/cobra"
-	"go.yaml.in/yaml/v3"
 )
 
 func init() {
@@ -108,7 +107,7 @@ func init() {
 	rootCmd.AddCommand(fetchCmd)
 	rootCmd.AddCommand(versionCmd)
 
-	runCmd.Flags().IntVar(&interval, "interval", 360, "fetch interval in minutes")
+	runCmd.Flags().IntVar(&interval, "interval", config.DefaultInterval, "fetch interval in minutes")
 }
 
 func findConfig() (string, error) {
@@ -140,20 +139,12 @@ func findConfig() (string, error) {
 
 func loadConfig(path string) (*config.Config, error) {
 	log.Debug().Str("path", path).Msg("loading config file")
-
-	data, err := os.ReadFile(path)
+	cfg, err := config.Load(path, log.Logger)
 	if err != nil {
-		log.Error().Err(err).Str("path", path).Msg("failed to read config file")
-		return nil, fmt.Errorf("failed to read config file: %w", err)
+		log.Error().Err(err).Str("path", path).Msg("failed to load config file")
+		return nil, err
 	}
-
-	var cfg config.Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		log.Error().Err(err).Str("path", path).Msg("failed to parse config file")
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
-	}
-
-	return &cfg, nil
+	return cfg, nil
 }
 
 func runFetch(cmd *cobra.Command, args []string) error {
@@ -183,118 +174,17 @@ func runFetch(cmd *cobra.Command, args []string) error {
 func runInit(cmd *cobra.Command, args []string) error {
 	configPath := cfgFile
 	if configPath == "" {
-		// Default to ~/.config/ptparchiver-go/config.yaml
 		home, err := os.UserHomeDir()
 		if err != nil {
 			log.Error().Err(err).Msg("could not determine home directory")
 			return fmt.Errorf("determine home directory: %w", err)
 		}
-		configDir := filepath.Join(home, ".config", "ptparchiver-go")
-		if err := os.MkdirAll(configDir, 0755); err != nil {
-			log.Error().Err(err).Str("dir", configDir).Msg("could not create config directory")
-			return fmt.Errorf("could not create config directory: %w", err)
-		}
-		configPath = filepath.Join(configDir, "config.yaml")
+		configPath = filepath.Join(home, ".config", "ptparchiver-go", "config.yaml")
 	}
 
-	if _, err := os.Stat(configPath); err == nil {
-		log.Error().Str("path", configPath).Msg("config file already exists")
-		return fmt.Errorf("config file already exists at %s", configPath)
-	}
-
-	defaultConfig := config.Config{
-		ApiKey:  "",
-		ApiUser: "",
-		BaseURL: "https://passthepopcorn.me",
-		QBitClients: map[string]config.QBitConfig{
-			"qbit-local": {
-				URL:       "http://localhost:8080",
-				Username:  "admin",
-				Password:  "adminadmin",
-				BasicUser: "",
-				BasicPass: "",
-			},
-		},
-		RTorrClients: map[string]config.RTorrConfig{
-			"rtorrent-remote": {
-				URL:       "http://mydomain.com/rutorrent/plugins/httprpc/action.php",
-				BasicUser: "", // Optional HTTP basic auth username
-				BasicPass: "", // Optional HTTP basic auth password
-			},
-		},
-		DelugeClients: map[string]config.DelugeConfig{
-			"deluge-local": {
-				Host:      "localhost",
-				Port:      58846,
-				Username:  "admin",
-				Password:  "adminadmin",
-				BasicUser: "", // Optional HTTP basic auth username
-				BasicPass: "", // Optional HTTP basic auth password
-			},
-		},
-		Containers: map[string]config.Container{
-			"qbit-container": {
-				Size:       "5T",
-				MaxStalled: 5,
-				Category:   "ptp-archive",
-				Tags:       []string{"ptp", "archive"},
-				Client:     "qbit-local",
-			},
-			"rtorrent-container": {
-				Size:       "5T",
-				MaxStalled: 5,
-				Category:   "ptp-archive",
-				Client:     "rtorrent-local",
-			},
-			"deluge-container": {
-				Size:        "5T",
-				Category:    "ptp-archive",
-				Client:      "deluge-local",
-				StartPaused: false,
-			},
-			"watch-container": {
-				Size:     "5T",
-				WatchDir: "/path/to/watch/directory",
-			},
-		},
-		FetchSleep: 5,
-		Interval:   360,
-	}
-
-	data, err := yaml.Marshal(defaultConfig)
-	if err != nil {
-		return fmt.Errorf("failed to marshal config: %w", err)
-	}
-
-	configContent := `# PTP Archiver Configuration
-#
-# Fill in your PTP API credentials and configure your torrent clients.
-# You can use qBittorrent, rTorrent, Deluge, or a watch directory for your containers.
-#
-# For qBittorrent:
-# - URL format: http(s)://hostname:port
-# - Optional HTTP basic auth credentials
-#
-# For rTorrent/ruTorrent:
-# - URL format: http(s)://hostname/rutorrent/plugins/httprpc/action.php
-# - Optional HTTP basic auth credentials
-#
-# For Deluge:
-# - Host: hostname or IP address of the Deluge daemon
-# - Port: Deluge daemon port (default: 58846)
-# - Username and Password for the Deluge daemon
-# - Optional HTTP basic auth credentials
-#
-# For watch directories:
-# - Just specify the path where .torrent files should be saved
-#
-# Read the full guide at /wiki.php?action=article&id=310
-
-`
-	configContent += string(data)
-
-	if err := os.WriteFile(configPath, []byte(configContent), 0644); err != nil {
-		return fmt.Errorf("failed to write config file: %w", err)
+	if err := config.InitFile(configPath); err != nil {
+		log.Error().Err(err).Str("path", configPath).Msg("failed to initialize config file")
+		return err
 	}
 
 	log.Info().Str("path", configPath).Msg("created new config file")
@@ -313,13 +203,16 @@ func runService(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if !cmd.Flags().Changed("interval") && cfg.Interval > 0 {
-		interval = cfg.Interval
+	intervalDuration, err := config.ResolveInterval(cmd.Flags().Changed("interval"), interval, cfg.Interval)
+	if err != nil {
+		log.Error().Err(err).Msg("invalid service interval")
+		return err
 	}
+	serviceInterval := int(intervalDuration / time.Minute)
 
 	log.Info().
-		Int("interval", interval).
-		Str("schedule", fmt.Sprintf("every %d minutes", interval)).
+		Int("interval", serviceInterval).
+		Str("schedule", fmt.Sprintf("every %d minutes", serviceInterval)).
 		Msg("starting archiver service")
 
 	client, err := archiver.NewClient(cfg, version.Version, version.Commit, version.Date)
@@ -327,12 +220,11 @@ func runService(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to create client: %w", err)
 	}
 
-	ticker := time.NewTicker(time.Duration(interval) * time.Minute)
+	ticker := time.NewTicker(intervalDuration)
 	defer ticker.Stop()
 
-	nextRun := time.Now().Add(time.Duration(interval) * time.Minute)
+	nextRun := time.Now().Add(intervalDuration)
 
-	// initial fetch
 	if err := client.FetchAll(); err != nil {
 		log.Error().Err(err).Msg("failed to fetch torrents")
 	}
@@ -345,7 +237,7 @@ func runService(cmd *cobra.Command, args []string) error {
 		if err := client.FetchAll(); err != nil {
 			log.Error().Err(err).Msg("failed to fetch torrents")
 		}
-		nextRun = time.Now().Add(time.Duration(interval) * time.Minute)
+		nextRun = time.Now().Add(intervalDuration)
 		log.Info().
 			Time("nextRun", nextRun).
 			Msgf("scheduling next fetch in %s", formatDuration(time.Until(nextRun)))
