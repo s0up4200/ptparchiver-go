@@ -62,9 +62,9 @@ type torrentMetadata struct {
 }
 
 type torrentInfo struct {
-	Name   string        `bencode:"name"`
-	Length *int64        `bencode:"length"`
-	Files  []torrentFile `bencode:"files"`
+	Name   string         `bencode:"name"`
+	Length *int64         `bencode:"length"`
+	Files  *[]torrentFile `bencode:"files"`
 }
 
 type torrentFile struct {
@@ -86,11 +86,11 @@ func newPTPHTTPClient(base *http.Client) *http.Client {
 		if err := validateRedirect(req, via); err != nil {
 			return err
 		}
-		if baseCheckRedirect != nil {
-			return baseCheckRedirect(req, via)
-		}
 		if len(via) >= maxHTTPRedirects {
 			return fmt.Errorf("stopped after %d redirects", maxHTTPRedirects)
+		}
+		if baseCheckRedirect != nil {
+			return baseCheckRedirect(req, via)
 		}
 		return nil
 	}
@@ -120,11 +120,11 @@ func validateRedirect(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("refusing cross-host redirect from %q to %q", origin.Hostname(), target.Hostname())
 	}
 
-	originPort := effectivePort(origin)
+	prevPort := effectivePort(prev)
 	targetPort := effectivePort(target)
-	defaultHTTPUpgrade := originScheme == "http" && targetScheme == "https" && originPort == "80" && targetPort == "443"
-	if originPort != targetPort && !defaultHTTPUpgrade {
-		return fmt.Errorf("refusing cross-port redirect from %q to %q", origin.Host, target.Host)
+	defaultHTTPUpgrade := prevScheme == "http" && targetScheme == "https" && prevPort == "80" && targetPort == "443"
+	if prevPort != targetPort && !defaultHTTPUpgrade {
+		return fmt.Errorf("refusing cross-port redirect from %q to %q", prev.Host, target.Host)
 	}
 
 	return nil
@@ -268,7 +268,7 @@ func parseTorrentMetadata(data []byte) (string, int64, error) {
 	if hasLength && hasFiles {
 		return "", 0, errors.New("torrent info must not define both length and files")
 	}
-	if !hasLength && len(meta.Info.Files) == 0 {
+	if !hasLength && (!hasFiles || len(*meta.Info.Files) == 0) {
 		return "", 0, errors.New("torrent info must define either length or files")
 	}
 
@@ -280,7 +280,7 @@ func parseTorrentMetadata(data []byte) (string, int64, error) {
 	}
 
 	var totalSize int64
-	for i, file := range meta.Info.Files {
+	for i, file := range *meta.Info.Files {
 		if file.Length == nil {
 			return "", 0, fmt.Errorf("torrent file %d missing length", i)
 		}

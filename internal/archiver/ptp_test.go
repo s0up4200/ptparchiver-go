@@ -537,6 +537,94 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 			t.Fatal("FetchTorrent succeeded on redirect loop, want error")
 		}
 	})
+
+	t.Run("redirect loop stays bounded with permissive injected CheckRedirect", func(t *testing.T) {
+		var hops atomic.Int32
+		ptpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hops.Add(1) > 15 {
+				http.Error(w, "exceeded safety cap", http.StatusLoopDetected)
+				return
+			}
+			http.Redirect(w, r, "/archive.php", http.StatusFound)
+		}))
+		t.Cleanup(ptpSrv.Close)
+
+		injected := &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return nil
+			},
+		}
+		cfg := newTestArchiverConfig(ptpSrv.URL)
+		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(injected))
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
+		}
+
+		_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		if err == nil {
+			t.Fatal("FetchTorrent succeeded on redirect loop with permissive CheckRedirect, want error")
+		}
+		if !strings.Contains(err.Error(), "stopped after 10 redirects") {
+			t.Errorf("error = %q, want stopped after 10 redirects", err)
+		}
+		if got := hops.Load(); got != 10 {
+			t.Errorf("hops = %d, want 10", got)
+		}
+	})
+
+	t.Run("HTTPS upgrade pins subsequent hops to upgraded port", func(t *testing.T) {
+		var port80HTTPSHits atomic.Int32
+		hc := &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				switch req.URL.String() {
+				case "http://ptp.test/archive.php?ContainerName=movies&ContainerSize=5T&MaxStalled=3&action=fetch":
+					return &http.Response{
+						StatusCode: http.StatusFound,
+						Status:     "302 Found",
+						Header:     http.Header{"Location": {"https://ptp.test/v2/archive.php"}},
+						Body:       io.NopCloser(strings.NewReader("")),
+						Request:    req,
+					}, nil
+				case "https://ptp.test/v2/archive.php":
+					return &http.Response{
+						StatusCode: http.StatusFound,
+						Status:     "302 Found",
+						Header:     http.Header{"Location": {"https://ptp.test:80/evil"}},
+						Body:       io.NopCloser(strings.NewReader("")),
+						Request:    req,
+					}, nil
+				case "https://ptp.test:80/evil":
+					port80HTTPSHits.Add(1)
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Status:     "200 OK",
+						Body:       io.NopCloser(strings.NewReader(`{"Status":"Ok","TorrentID":"42"}`)),
+						Request:    req,
+					}, nil
+				default:
+					return &http.Response{
+						StatusCode: http.StatusNotFound,
+						Status:     "404 Not Found",
+						Body:       io.NopCloser(strings.NewReader("")),
+						Request:    req,
+					}, nil
+				}
+			}),
+		}
+
+		cfg := newTestArchiverConfig("http://ptp.test")
+		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
+		}
+
+		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err == nil {
+			t.Fatal("FetchTorrent followed redirect to https://ptp.test:80 after upgrading to 443, want error")
+		}
+		if got := port80HTTPSHits.Load(); got != 0 {
+			t.Errorf("https://ptp.test:80 received %d hits, want 0", got)
+		}
+	})
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -898,6 +986,16 @@ func TestFetchTorrentPayloadValidation(t *testing.T) {
 					"name":   "Ambiguous",
 					"length": int64(100),
 					"files":  []map[string]any{{"length": int64(100), "path": []string{"a.mkv"}}},
+				},
+			}),
+		},
+		{
+			name: "both length and empty files defined",
+			payload: mustEncodeBencode(t, map[string]any{
+				"info": map[string]any{
+					"name":   "AmbiguousEmptyFiles",
+					"length": int64(100),
+					"files":  []map[string]any{},
 				},
 			}),
 		},
