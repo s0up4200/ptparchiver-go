@@ -1,19 +1,16 @@
 package archiver
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/docker/go-units"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"github.com/zeebo/bencode"
 
 	"github.com/s0up4200/ptparchiver-go/internal/client"
 	"github.com/s0up4200/ptparchiver-go/internal/config"
@@ -24,14 +21,22 @@ func init() {
 }
 
 type Client struct {
-	cfg     *config.Config
-	clients map[string]client.TorrentClient
-	log     zerolog.Logger
+	cfg        *config.Config
+	clients    map[string]client.TorrentClient
+	httpClient *http.Client
+	log        zerolog.Logger
 }
 
 const serverVersion = "0.10.0"
 
-func NewClient(cfg *config.Config, ver, commit, date string) (*Client, error) {
+func NewClient(cfg *config.Config, ver, commit, date string, opts ...Option) (*Client, error) {
+	var options clientOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
+
 	logger := log.With().Logger()
 	logger.Info().
 		Str("buildVersion", ver).
@@ -130,127 +135,14 @@ func NewClient(cfg *config.Config, ver, commit, date string) (*Client, error) {
 	}
 
 	return &Client{
-		cfg:     cfg,
-		clients: clients,
-		log:     logger,
+		cfg:        cfg,
+		clients:    clients,
+		httpClient: newPTPHTTPClient(options.httpClient),
+		log:        logger,
 	}, nil
 }
 
-// fetches a torrent file for the given container
-func (c *Client) fetchFromPTP(name string, container config.Container) ([]byte, error) {
-	client := &http.Client{}
-
-	fetchURL := fmt.Sprintf("%s/%s", c.cfg.BaseURL, "archive.php")
-	req, err := http.NewRequest("GET", fetchURL, nil)
-	if err != nil {
-		c.log.Error().Err(err).Str("url", fetchURL).Msg("failed to create fetch request")
-		return nil, fmt.Errorf("failed to create fetch request: %w", err)
-	}
-
-	req.Header.Add("ApiUser", c.cfg.ApiUser)
-	req.Header.Add("ApiKey", c.cfg.ApiKey)
-
-	q := req.URL.Query()
-	q.Add("action", "fetch")
-	q.Add("ContainerName", name)
-	q.Add("ContainerSize", container.Size)
-	q.Add("MaxStalled", fmt.Sprintf("%d", container.MaxStalled))
-	req.URL.RawQuery = q.Encode()
-
-	resp, err := client.Do(req)
-	if err != nil {
-		c.log.Error().Err(err).Str("url", fetchURL).Msg("failed to fetch from PTP")
-		return nil, fmt.Errorf("failed to fetch from PTP: %w", err)
-	}
-	defer resp.Body.Close()
-
-	var fetchResp struct {
-		Status        string      `json:"Status"`
-		Error         string      `json:"Error"`
-		Message       string      `json:"Message"`
-		ContainerID   interface{} `json:"ContainerID"`
-		ScriptVersion string      `json:"ScriptVersion"`
-		TorrentID     string      `json:"TorrentID"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&fetchResp); err != nil {
-		c.log.Error().Err(err).Msg("failed to decode fetch response")
-		return nil, fmt.Errorf("failed to decode fetch response: %w", err)
-	}
-
-	// check version compatibility first
-	if fetchResp.ScriptVersion != "" {
-		// convert PTP version to semver format if needed
-		serverVerStr := fetchResp.ScriptVersion
-		if !strings.Contains(serverVerStr, ".") {
-			serverVerStr += ".0"
-		}
-
-		serverVer, err := semver.NewVersion(serverVerStr)
-		if err != nil {
-			c.log.Warn().Err(err).Str("version", serverVerStr).Msg("invalid server version format")
-		} else {
-			currentVer, err := semver.NewVersion(serverVersion)
-			if err != nil {
-				c.log.Warn().Err(err).Str("version", serverVersion).Msg("invalid current version format")
-			} else if serverVer.GreaterThan(currentVer) {
-				c.log.Warn().
-					Str("currentVersion", currentVer.String()).
-					Str("pythonVersion", serverVer.String()).
-					Msg("newer version of the official Python script is available - check for important changes")
-			}
-		}
-	}
-
-	if fetchResp.Status != "Ok" {
-		errorMsg := "unknown error"
-		if fetchResp.Error != "" {
-			errorMsg = fetchResp.Error
-		} else if fetchResp.Message != "" {
-			errorMsg = fetchResp.Message
-		}
-		c.log.Error().Str("error", errorMsg).Msg("PTP API returned error")
-		return nil, fmt.Errorf("PTP API returned error: %s", errorMsg)
-	}
-
-	downloadURL := fmt.Sprintf("%s/%s", c.cfg.BaseURL, "torrents.php")
-	req, err = http.NewRequest("GET", downloadURL, nil)
-	if err != nil {
-		c.log.Error().Err(err).Str("url", downloadURL).Msg("failed to create download request")
-		return nil, fmt.Errorf("failed to create download request: %w", err)
-	}
-
-	req.Header.Add("ApiUser", c.cfg.ApiUser)
-	req.Header.Add("ApiKey", c.cfg.ApiKey)
-
-	q = req.URL.Query()
-	q.Add("action", "download")
-	q.Add("id", fetchResp.TorrentID)
-	req.URL.RawQuery = q.Encode()
-
-	resp, err = client.Do(req)
-	if err != nil {
-		c.log.Error().Err(err).Str("url", downloadURL).Str("torrentID", fetchResp.TorrentID).Msg("failed to download torrent")
-		return nil, fmt.Errorf("failed to download torrent: %w", err)
-	}
-	defer resp.Body.Close()
-
-	torrentData, err := io.ReadAll(resp.Body)
-	if err != nil {
-		c.log.Error().Err(err).Str("torrentID", fetchResp.TorrentID).Msg("failed to read torrent data")
-		return nil, fmt.Errorf("failed to read torrent data: %w", err)
-	}
-
-	c.log.Info().
-		Str("status", fetchResp.Status).
-		Interface("containerID", fetchResp.ContainerID).
-		Str("torrentID", fetchResp.TorrentID).
-		Msg("received fetch response from PTP")
-
-	return torrentData, nil
-}
-
-func (c *Client) FetchForContainer(name string) error {
+func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 	container, ok := c.cfg.Containers[name]
 	if !ok {
 		c.log.Error().Str("container", name).Msg("container not found")
@@ -309,7 +201,7 @@ func (c *Client) FetchForContainer(name string) error {
 		Str("container", name).
 		Msg("fetching torrent for container")
 
-	torrent, err := c.fetchFromPTP(name, container)
+	fetched, err := c.FetchTorrent(ctx, name, container)
 	if err != nil {
 		c.log.Error().
 			Err(err).
@@ -318,41 +210,17 @@ func (c *Client) FetchForContainer(name string) error {
 		return fmt.Errorf("failed to fetch torrent: %w", err)
 	}
 
-	var t struct {
-		Info struct {
-			Name   string `bencode:"name"`
-			Length int64  `bencode:"length"`
-			Files  []struct {
-				Length int64    `bencode:"length"`
-				Path   []string `bencode:"path"`
-			} `bencode:"files"`
-		} `bencode:"info"`
-	}
-	if err := bencode.DecodeBytes(torrent, &t); err != nil {
-		c.log.Warn().
-			Err(err).
-			Msg("failed to decode torrent info")
-		t.Info.Name = "unknown"
-	}
-
-	var totalSize int64
-	if t.Info.Length > 0 {
-		totalSize = t.Info.Length
-	} else {
-		for _, file := range t.Info.Files {
-			totalSize += file.Length
-		}
-	}
-
 	if _, isRTorrent := torrentClient.(*client.RTorrentClient); isRTorrent {
 		c.log.Debug().
 			Str("container", name).
-			Str("torrentSize", units.HumanSize(float64(totalSize))).
+			Str("torrentID", fetched.ID).
+			Str("torrentSize", units.HumanSize(float64(fetched.TotalSize))).
 			Msg("skipping disk space check for rTorrent")
 	} else if _, isWatchDir := torrentClient.(*client.WatchDirClient); isWatchDir {
 		c.log.Debug().
 			Str("container", name).
-			Str("torrentSize", units.HumanSize(float64(totalSize))).
+			Str("torrentID", fetched.ID).
+			Str("torrentSize", units.HumanSize(float64(fetched.TotalSize))).
 			Msg("skipping disk space check for watch directory")
 	} else {
 		freeSpace, err := torrentClient.GetFreeSpace()
@@ -360,25 +228,28 @@ func (c *Client) FetchForContainer(name string) error {
 			c.log.Warn().
 				Err(err).
 				Str("container", name).
+				Str("torrentID", fetched.ID).
 				Msg("failed to get free space, skipping fetch")
 			return nil
 		}
 
-		requiredSpace := uint64(float64(totalSize) * 1.1)
+		requiredSpace := uint64(float64(fetched.TotalSize) * 1.1)
 
 		c.log.Debug().
 			Str("container", name).
+			Str("torrentID", fetched.ID).
 			Str("availableSpace", units.HumanSize(float64(freeSpace))).
 			Str("requiredSpace", units.HumanSize(float64(requiredSpace))).
-			Str("torrentSize", units.HumanSize(float64(totalSize))).
+			Str("torrentSize", units.HumanSize(float64(fetched.TotalSize))).
 			Msg("checking disk space")
 
 		if freeSpace < requiredSpace {
 			c.log.Info().
 				Str("container", name).
+				Str("torrentID", fetched.ID).
 				Str("freeSpace", units.HumanSize(float64(freeSpace))).
 				Str("requiredSpace", units.HumanSize(float64(requiredSpace))).
-				Str("torrentName", t.Info.Name).
+				Str("torrentName", fetched.Name).
 				Msg("skipping fetch due to insufficient disk space")
 			return nil
 		}
@@ -394,25 +265,27 @@ func (c *Client) FetchForContainer(name string) error {
 		opts["paused"] = "true"
 	}
 
-	err = torrentClient.AddTorrent(torrent, t.Info.Name, opts)
+	err = torrentClient.AddTorrent(fetched.Data, fetched.Name, opts)
 	if err != nil {
 		c.log.Error().
 			Err(err).
 			Str("container", name).
+			Str("torrentID", fetched.ID).
 			Msg("failed to add torrent")
 		return fmt.Errorf("failed to add torrent: %w", err)
 	}
 
 	c.log.Info().
 		Str("container", name).
-		Str("torrent", t.Info.Name).
-		Str("size", units.HumanSize(float64(totalSize))).
+		Str("torrentID", fetched.ID).
+		Str("torrent", fetched.Name).
+		Str("size", units.HumanSize(float64(fetched.TotalSize))).
 		Msg("successfully added torrent")
 
 	return nil
 }
 
-func (c *Client) FetchAll() error {
+func (c *Client) FetchAll(ctx context.Context) error {
 	var errors []error
 	containers := make([]string, 0, len(c.cfg.Containers))
 
@@ -431,7 +304,7 @@ func (c *Client) FetchAll() error {
 			Int("total", len(containers)).
 			Msg("processing container")
 
-		if err := c.FetchForContainer(name); err != nil {
+		if err := c.FetchForContainer(ctx, name); err != nil {
 			errors = append(errors, fmt.Errorf("%s: %w", name, err))
 		}
 
