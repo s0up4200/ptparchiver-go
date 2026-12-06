@@ -42,8 +42,8 @@ func NewClient(cfg *config.Config, ver, commit, date string) (*Client, error) {
 
 	activeClients := make(map[string]struct{})
 	for _, container := range cfg.Containers {
-		if container.Client != "" {
-			activeClients[container.Client] = struct{}{}
+		if clientName := container.EffectiveClient(); clientName != "" {
+			activeClients[clientName] = struct{}{}
 		}
 	}
 
@@ -261,51 +261,47 @@ func (c *Client) FetchForContainer(name string) error {
 	var torrentClient client.TorrentClient
 	var err error
 
-	if container.WatchDir != "" {
-		// Use watch directory client
+	if container.UsesWatchDir() {
 		torrentClient, err = client.NewWatchDirClient(container.WatchDir)
 		if err != nil {
 			c.log.Error().Err(err).Str("watchDir", container.WatchDir).Msg("failed to create watch directory client")
 			return fmt.Errorf("failed to create watch directory client: %w", err)
 		}
-	} else if container.Client != "" {
-		// Use qBittorrent client
-		torrentClient, ok = c.clients[container.Client]
+	} else if clientName := container.EffectiveClient(); clientName != "" {
+		torrentClient, ok = c.clients[clientName]
 		if !ok {
-			c.log.Error().Str("client", container.Client).Msg("client not found")
-			return fmt.Errorf("client %s not found", container.Client)
+			c.log.Error().Str("client", clientName).Msg("client not found")
+			return fmt.Errorf("client %s not found", clientName)
 		}
 	} else {
 		c.log.Error().Str("container", name).Msg("container must specify either watchDir or client")
 		return fmt.Errorf("container %s must specify either watchDir or client", name)
 	}
 
-	if container.Client != "" {
-		_, isQbit := torrentClient.(*client.QBitClient)
-		_, isRtorr := torrentClient.(*client.RTorrentClient)
+	_, isQbit := torrentClient.(*client.QBitClient)
+	_, isRtorr := torrentClient.(*client.RTorrentClient)
 
-		if (isQbit || isRtorr) && container.MaxStalled > 0 {
-			stalledCount, err := torrentClient.CountStalledTorrents(container.Category)
-			if err != nil {
-				return err
-			}
+	if (isQbit || isRtorr) && container.MaxStalled > 0 {
+		stalledCount, err := torrentClient.CountStalledTorrents(container.Category)
+		if err != nil {
+			return err
+		}
 
-			c.log.Debug().
+		c.log.Debug().
+			Str("container", name).
+			Str("category", container.Category).
+			Int("stalledCount", stalledCount).
+			Int("maxStalled", container.MaxStalled).
+			Msg("checking stalled downloads")
+
+		if stalledCount >= container.MaxStalled {
+			c.log.Info().
 				Str("container", name).
 				Str("category", container.Category).
 				Int("stalledCount", stalledCount).
 				Int("maxStalled", container.MaxStalled).
-				Msg("checking stalled downloads")
-
-			if stalledCount >= container.MaxStalled {
-				c.log.Info().
-					Str("container", name).
-					Str("category", container.Category).
-					Int("stalledCount", stalledCount).
-					Int("maxStalled", container.MaxStalled).
-					Msg("skipping fetch due to too many stalled downloads")
-				return nil
-			}
+				Msg("skipping fetch due to too many stalled downloads")
+			return nil
 		}
 	}
 
