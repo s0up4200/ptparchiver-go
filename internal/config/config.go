@@ -80,10 +80,10 @@ func (c Container) UsesWatchDir() bool {
 }
 
 func (c Container) EffectiveClient() string {
-	if c.UsesWatchDir() {
+	if c.UsesWatchDir() || strings.TrimSpace(c.Client) == "" {
 		return ""
 	}
-	return strings.TrimSpace(c.Client)
+	return c.Client
 }
 
 func Load(path string, logger zerolog.Logger) (*Config, error) {

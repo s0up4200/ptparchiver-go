@@ -659,3 +659,29 @@ func TestParsePreservesExplicitIntervalForFlagOverride(t *testing.T) {
 		t.Fatal("ResolveInterval without CLI flag succeeded for config interval 0, want error")
 	}
 }
+
+func TestEffectiveClientPreservesRawNameWhenNonBlank(t *testing.T) {
+	yml := `
+apiUser: user
+apiKey: secret
+qbittorrent:
+  " box ":
+    url: http://127.0.0.1:8080
+containers:
+  padded:
+    size: 1T
+    client: " box "
+`
+	cfg, err := Parse([]byte(yml), zerolog.Nop())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if got := cfg.Containers["padded"].EffectiveClient(); got != " box " {
+		t.Errorf("EffectiveClient() = %q, want %q", got, " box ")
+	}
+
+	blank := Container{Client: "   "}
+	if got := blank.EffectiveClient(); got != "" {
+		t.Errorf("blank EffectiveClient() = %q, want empty string", got)
+	}
+}
