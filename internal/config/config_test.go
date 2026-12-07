@@ -685,3 +685,47 @@ containers:
 		t.Errorf("blank EffectiveClient() = %q, want empty string", got)
 	}
 }
+
+func TestParseWarnsWhenTagsCannotBeApplied(t *testing.T) {
+	tests := []struct {
+		name      string
+		container string
+		wantWarn  bool
+	}{
+		{name: "qbittorrent applies tags", container: "client: qbit-local\n    tags: [archive]", wantWarn: false},
+		{name: "rtorrent ignores tags", container: "client: rt-local\n    tags: [archive]", wantWarn: true},
+		{name: "deluge ignores tags", container: "client: deluge-local\n    tags: [archive]", wantWarn: true},
+		{name: "watchDir ignores tags", container: "watchDir: /tmp/watch\n    tags: [archive]", wantWarn: true},
+		{name: "blank tags are not tags", container: "client: rt-local\n    tags: [\" \"]", wantWarn: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			yml := `
+apiUser: user
+apiKey: secret
+qbittorrent:
+  qbit-local:
+    url: http://127.0.0.1:8080
+rtorrent:
+  rt-local:
+    url: http://127.0.0.1:8000/RPC2
+deluge:
+  deluge-local:
+    host: 127.0.0.1
+    port: 58846
+containers:
+  movies:
+    size: 1T
+    ` + tt.container + "\n"
+			var logs bytes.Buffer
+			if _, err := Parse([]byte(yml), zerolog.New(&logs)); err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			gotWarn := strings.Contains(logs.String(), "tags are only applied by qBittorrent")
+			if gotWarn != tt.wantWarn {
+				t.Errorf("tags warning logged = %v, want %v; logs: %s", gotWarn, tt.wantWarn, logs.String())
+			}
+		})
+	}
+}

@@ -50,18 +50,12 @@ func NewDelugeClient(cfg config.DelugeConfig) (*DelugeClient, error) {
 	}, nil
 }
 
-func (c *DelugeClient) AddTorrent(torrentData []byte, name string, opts map[string]string) error {
+func (c *DelugeClient) AddTorrent(torrentData []byte, name string, opts AddOptions) error {
 	fileContentBase64 := base64.StdEncoding.EncodeToString(torrentData)
 
 	options := deluge.Options{}
-
-	if paused, ok := opts["paused"]; ok && paused == "true" {
-		addPaused := true
-		options.AddPaused = &addPaused
-	}
-
-	if downloadDir, ok := opts["download_dir"]; ok {
-		options.DownloadLocation = &downloadDir
+	if opts.Paused {
+		options.AddPaused = new(true)
 	}
 
 	hash, err := c.client.AddTorrentFile(context.Background(), name, fileContentBase64, &options)
@@ -69,15 +63,15 @@ func (c *DelugeClient) AddTorrent(torrentData []byte, name string, opts map[stri
 		return fmt.Errorf("failed to add torrent: %w", err)
 	}
 
-	if category, ok := opts["category"]; ok && category != "" {
+	if opts.Category != "" {
 		labelPlugin, err := c.client.LabelPlugin(context.Background())
 		if err != nil {
-			return fmt.Errorf("failed to get label plugin: %w", err)
+			return fmt.Errorf("torrent added to deluge, but getting the label plugin failed: %w", err)
 		}
 
 		if labelPlugin != nil {
-			if err := delugeSetOrCreateTorrentLabel(context.Background(), labelPlugin, name, hash, category); err != nil {
-				return fmt.Errorf("failed to set label: %w", err)
+			if err := delugeSetOrCreateTorrentLabel(context.Background(), labelPlugin, name, hash, opts.Category); err != nil {
+				return fmt.Errorf("torrent added to deluge, but setting label %q failed: %w", opts.Category, err)
 			}
 		}
 	}
@@ -109,6 +103,9 @@ func (c *DelugeClient) GetFreeSpace() (uint64, error) {
 	freeSpace, err := c.client.GetFreeSpace(context.Background(), "")
 	if err != nil {
 		return 0, fmt.Errorf("failed to get free space: %w", err)
+	}
+	if freeSpace < 0 {
+		return 0, fmt.Errorf("deluge reported negative free space %d", freeSpace)
 	}
 
 	return uint64(freeSpace), nil
