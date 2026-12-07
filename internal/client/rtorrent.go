@@ -32,18 +32,18 @@ func NewRTorrentClient(url, basicUser, basicPass string) (*RTorrentClient, error
 	}, nil
 }
 
-func (c *RTorrentClient) AddTorrent(torrentData []byte, name string, opts map[string]string) error {
+func (c *RTorrentClient) AddTorrent(torrentData []byte, name string, opts AddOptions) error {
 	log.Debug().
 		Str("name", name).
 		Interface("options", opts).
 		Msg("adding torrent to rtorrent")
 
 	var extraArgs []*rtorrent.FieldValue
-	if category, ok := opts["category"]; ok {
-		extraArgs = append(extraArgs, rtorrent.DLabel.SetValue(category))
+	if opts.Category != "" {
+		extraArgs = append(extraArgs, rtorrent.DLabel.SetValue(opts.Category))
 	}
 
-	if paused, ok := opts["paused"]; ok && paused == "true" {
+	if opts.Paused {
 		if err := c.client.AddTorrentStopped(context.Background(), torrentData, extraArgs...); err != nil {
 			return fmt.Errorf("failed to add torrent: %w", err)
 		}
@@ -54,13 +54,6 @@ func (c *RTorrentClient) AddTorrent(torrentData []byte, name string, opts map[st
 	}
 
 	return nil
-}
-
-func (c *RTorrentClient) GetFreeSpace() (uint64, error) {
-	// Get free space for the default directory
-	// TODO: rTorrent doesn't have a direct method for this, we'll need to implement it
-	// This is a placeholder that returns 0 for now
-	return 0, nil
 }
 
 func (c *RTorrentClient) CountStalledTorrents(category string) (int, error) {

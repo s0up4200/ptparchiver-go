@@ -3,6 +3,7 @@ package client
 
 import (
 	"fmt"
+	"strings"
 
 	qbittorrent "github.com/autobrr/go-qbittorrent"
 	"github.com/rs/zerolog/log"
@@ -33,39 +34,47 @@ func NewQBitClient(url, username, password, basicUser, basicPass string) (*QBitC
 	}, nil
 }
 
-func (c *QBitClient) AddTorrent(torrentData []byte, name string, opts map[string]string) error {
+func (c *QBitClient) AddTorrent(torrentData []byte, name string, opts AddOptions) error {
 	log.Debug().
 		Str("name", name).
 		Interface("options", opts).
 		Msg("adding torrent to qbittorrent")
 
-	qbtOpts := &qbittorrent.TorrentAddOptions{}
-
-	if paused, ok := opts["paused"]; ok && paused == "true" {
-		qbtOpts.Paused = true
+	qbtOpts := &qbittorrent.TorrentAddOptions{
+		Paused:   opts.Paused,
+		Category: opts.Category,
+		Tags:     qbitTags(opts.Tags),
 	}
 
-	if category, ok := opts["category"]; ok {
-		qbtOpts.Category = category
+	res, err := c.client.AddTorrentFromMemory(torrentData, qbtOpts.Prepare())
+	if err != nil {
+		return err
 	}
-
-	if downloadDir, ok := opts["download_dir"]; ok {
-		qbtOpts.SavePath = downloadDir
-		qbtOpts.AutoTMM = false
+	if res != nil && res.FailureCount > 0 {
+		return fmt.Errorf("qbittorrent failed to add %d torrent(s)", res.FailureCount)
 	}
+	return nil
+}
 
-	options := qbtOpts.Prepare()
-
-	_, err := c.client.AddTorrentFromMemory(torrentData, options)
-	return err
+func qbitTags(tags []string) string {
+	kept := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		if trimmed := strings.TrimSpace(tag); trimmed != "" {
+			kept = append(kept, trimmed)
+		}
+	}
+	return strings.Join(kept, ",")
 }
 
 func (c *QBitClient) GetFreeSpace() (uint64, error) {
 	space, err := c.client.GetFreeSpaceOnDisk()
 	if err != nil {
-		log.Error().Err(err).Msg("failed to get free space")
+		return 0, fmt.Errorf("failed to get free space from qbittorrent: %w", err)
 	}
-	return uint64(space), err
+	if space < 0 {
+		return 0, fmt.Errorf("qbittorrent reported negative free space %d", space)
+	}
+	return uint64(space), nil
 }
 
 func (c *QBitClient) CountStalledTorrents(category string) (int, error) {

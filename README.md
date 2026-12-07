@@ -182,7 +182,7 @@ interval: 360 # Minutes between fetch attempts when running as a service (defaul
 - `category`: Category/label to assign to downloaded torrents (qBittorrent, rTorrent, and Deluge; ignored for watchDir containers)
 - `tags`: Optional tags to assign to downloaded torrents (qBittorrent only)
 - `client`: Which torrent client configuration to use for this container (required for qBittorrent, rTorrent, and Deluge containers)
-- `watchDir`: Directory to save .torrent files to (required for watchDir containers)
+- `watchDir`: Directory to save .torrent files to (required for watchDir containers). Files are named `<torrent name>.<PTP torrent ID>.torrent`. Characters that are not safe in a file name are replaced, and ptparchiver never overwrites an existing file.
 - `startPaused`: Add torrents in a stopped/paused state (optional; qBittorrent, rTorrent, and Deluge; ignored for watchDir containers)
 - `addPaused`: Alias for startPaused for backward compatibility
 
@@ -192,9 +192,10 @@ You must specify either `client` for qBittorrent/rTorrent/Deluge or `watchDir` f
 
 For qBittorrent and Deluge containers:
 
-- Checks available space in the client's download directory
+- Checks available space in the client's download directory before asking PTP for a torrent
+- Skips the fetch if the client reports no free space, and reports an error if the client cannot report it
 - Requires enough free space for the torrent size plus a 10% buffer
-- Skips the torrent if insufficient space is available
+- PTP assigns a torrent to the container as soon as it is fetched. If the torrent does not fit, or the client fails to add it, ptparchiver logs the PTP torrent ID and reports an error, so you can find it on PTP
 
 For rTorrent and watchDir containers:
 

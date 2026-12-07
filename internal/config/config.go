@@ -212,6 +212,13 @@ func (c *Config) normalizeAndValidate(logger zerolog.Logger) error {
 				Str("watchDir", container.WatchDir).
 				Msg("container specifies both client and watchDir; using watchDir and ignoring client")
 		}
+		hasTags := slices.ContainsFunc(container.Tags, func(tag string) bool { return strings.TrimSpace(tag) != "" })
+		if hasTags && (hasWatchDir || !slices.Equal(clientTypes[container.Client], []string{"qbittorrent"})) {
+			logger.Warn().
+				Str("container", name).
+				Strs("tags", container.Tags).
+				Msg("tags are only applied by qBittorrent; ignoring them for this container")
+		}
 	}
 
 	return errors.Join(errs...)

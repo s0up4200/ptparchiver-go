@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/docker/go-units"
@@ -197,6 +196,25 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 		}
 	}
 
+	spaceReporter, checksSpace := torrentClient.(client.FreeSpaceReporter)
+	var freeSpace uint64
+	if checksSpace {
+		freeSpace, err = spaceReporter.GetFreeSpace()
+		if err != nil {
+			c.log.Error().
+				Err(err).
+				Str("container", name).
+				Msg("failed to get free space, not requesting a torrent from PTP")
+			return fmt.Errorf("check free space: %w", err)
+		}
+		if freeSpace == 0 {
+			c.log.Warn().
+				Str("container", name).
+				Msg("no free space left, not requesting a torrent from PTP")
+			return nil
+		}
+	}
+
 	c.log.Info().
 		Str("container", name).
 		Msg("fetching torrent for container")
@@ -210,27 +228,16 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 		return fmt.Errorf("failed to fetch torrent: %w", err)
 	}
 
-	if _, isRTorrent := torrentClient.(*client.RTorrentClient); isRTorrent {
-		c.log.Debug().
-			Str("container", name).
-			Str("torrentID", fetched.ID).
-			Str("torrentSize", units.HumanSize(float64(fetched.TotalSize))).
-			Msg("skipping disk space check for rTorrent")
-	} else if _, isWatchDir := torrentClient.(*client.WatchDirClient); isWatchDir {
-		c.log.Debug().
-			Str("container", name).
-			Str("torrentID", fetched.ID).
-			Str("torrentSize", units.HumanSize(float64(fetched.TotalSize))).
-			Msg("skipping disk space check for watch directory")
-	} else {
-		freeSpace, err := torrentClient.GetFreeSpace()
+	if checksSpace {
+		freeSpace, err = spaceReporter.GetFreeSpace()
 		if err != nil {
-			c.log.Warn().
+			c.log.Error().
 				Err(err).
 				Str("container", name).
 				Str("torrentID", fetched.ID).
-				Msg("failed to get free space, skipping fetch")
-			return nil
+				Str("torrentName", fetched.Name).
+				Msg("PTP assigned a torrent but free space could not be checked; it was not added")
+			return fmt.Errorf("check free space for PTP-assigned torrent %s (%s): %w", fetched.ID, fetched.Name, err)
 		}
 
 		requiredSpace := uint64(float64(fetched.TotalSize) * 1.1)
@@ -244,35 +251,39 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 			Msg("checking disk space")
 
 		if freeSpace < requiredSpace {
-			c.log.Info().
+			c.log.Error().
 				Str("container", name).
 				Str("torrentID", fetched.ID).
+				Str("torrentName", fetched.Name).
 				Str("freeSpace", units.HumanSize(float64(freeSpace))).
 				Str("requiredSpace", units.HumanSize(float64(requiredSpace))).
-				Str("torrentName", fetched.Name).
-				Msg("skipping fetch due to insufficient disk space")
-			return nil
+				Msg("PTP assigned a torrent that does not fit in the free space; it was not added")
+			return fmt.Errorf("PTP assigned torrent %s (%s) but free space %s is below the required %s",
+				fetched.ID, fetched.Name, units.HumanSize(float64(freeSpace)), units.HumanSize(float64(requiredSpace)))
 		}
+	} else {
+		c.log.Debug().
+			Str("container", name).
+			Str("torrentID", fetched.ID).
+			Str("torrentSize", units.HumanSize(float64(fetched.TotalSize))).
+			Msg("client cannot report free space, skipping disk space check")
 	}
 
-	opts := map[string]string{
-		"category": container.Category,
-	}
-	if len(container.Tags) > 0 {
-		opts["tags"] = strings.Join(container.Tags, ",")
-	}
-	if container.StartPaused || container.AddPaused {
-		opts["paused"] = "true"
+	opts := client.AddOptions{
+		Category:  container.Category,
+		Tags:      container.Tags,
+		Paused:    container.StartPaused || container.AddPaused,
+		TorrentID: fetched.ID,
 	}
 
-	err = torrentClient.AddTorrent(fetched.Data, fetched.Name, opts)
-	if err != nil {
+	if err := torrentClient.AddTorrent(fetched.Data, fetched.Name, opts); err != nil {
 		c.log.Error().
 			Err(err).
 			Str("container", name).
 			Str("torrentID", fetched.ID).
-			Msg("failed to add torrent")
-		return fmt.Errorf("failed to add torrent: %w", err)
+			Str("torrentName", fetched.Name).
+			Msg("PTP assigned a torrent but adding it to the client failed")
+		return fmt.Errorf("add PTP-assigned torrent %s (%s): %w", fetched.ID, fetched.Name, err)
 	}
 
 	c.log.Info().
