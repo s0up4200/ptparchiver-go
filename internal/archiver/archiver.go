@@ -229,6 +229,17 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 	}
 
 	if checksSpace {
+		freeSpace, err = spaceReporter.GetFreeSpace()
+		if err != nil {
+			c.log.Error().
+				Err(err).
+				Str("container", name).
+				Str("torrentID", fetched.ID).
+				Str("torrentName", fetched.Name).
+				Msg("PTP assigned a torrent but free space could not be checked; it was not added")
+			return fmt.Errorf("check free space for PTP-assigned torrent %s (%s): %w", fetched.ID, fetched.Name, err)
+		}
+
 		requiredSpace := uint64(float64(fetched.TotalSize) * 1.1)
 
 		c.log.Debug().

@@ -125,12 +125,30 @@ func TestFetchForContainerDoesNotDefaultEmptyBaseURL(t *testing.T) {
 }
 
 type fakeQBitServer struct {
-	freeSpace    int64
-	maindataCode int
-	addCode      int
+	freeSpace      int64
+	maindataCode   int
+	laterFreeSpace *int64
+	laterCode      int
+	addCode        int
 
-	mu       sync.Mutex
-	addForms []map[string]string
+	mu            sync.Mutex
+	maindataCalls int
+	addForms      []map[string]string
+}
+
+func (f *fakeQBitServer) freeSpaceReply() (int64, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.maindataCalls++
+	if f.maindataCalls > 1 {
+		if f.laterCode != 0 {
+			return 0, f.laterCode
+		}
+		if f.laterFreeSpace != nil {
+			return *f.laterFreeSpace, 0
+		}
+	}
+	return f.freeSpace, f.maindataCode
 }
 
 func (f *fakeQBitServer) adds() []map[string]string {
@@ -172,12 +190,13 @@ func startFakeQBit(t *testing.T, f *fakeQBitServer) string {
 		case "/api/v2/auth/login":
 			_, _ = w.Write([]byte("Ok."))
 		case "/api/v2/sync/maindata":
-			if f.maindataCode != 0 {
-				w.WriteHeader(f.maindataCode)
+			freeSpace, code := f.freeSpaceReply()
+			if code != 0 {
+				w.WriteHeader(code)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"rid":1,"server_state":{"free_space_on_disk":%d}}`, f.freeSpace)
+			_, _ = fmt.Fprintf(w, `{"rid":1,"server_state":{"free_space_on_disk":%d}}`, freeSpace)
 		case "/api/v2/torrents/add":
 			if err := r.ParseMultipartForm(1 << 20); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -290,6 +309,8 @@ func TestFetchForContainerReportsAssignedTorrentOnFailure(t *testing.T) {
 		wantInErr string
 	}{
 		{name: "too little space for the assigned torrent", qbit: &fakeQBitServer{freeSpace: 1100}, wantAdds: 0, wantInErr: "free space"},
+		{name: "space used up while PTP was asked", qbit: &fakeQBitServer{freeSpace: 1 << 30, laterFreeSpace: new(int64(1100))}, wantAdds: 0, wantInErr: "free space"},
+		{name: "free space lookup fails after PTP assigned", qbit: &fakeQBitServer{freeSpace: 1 << 30, laterCode: http.StatusInternalServerError}, wantAdds: 0, wantInErr: "free space"},
 		{name: "client rejects the assigned torrent", qbit: &fakeQBitServer{freeSpace: 1 << 30, addCode: http.StatusUnsupportedMediaType}, wantAdds: 1, wantInErr: "torrent file not valid"},
 	}
 
