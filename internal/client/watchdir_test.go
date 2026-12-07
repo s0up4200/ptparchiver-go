@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func TestWatchDirAddTorrentWritesNamedFile(t *testing.T) {
 			wd, parent, watchDir := newTestWatchDir(t)
 			data := []byte("d4:infod4:name1:aee")
 
-			if err := wd.AddTorrent(data, tt.torrent, AddOptions{TorrentID: tt.id}); err != nil {
+			if err := wd.AddTorrent(t.Context(), data, tt.torrent, AddOptions{TorrentID: tt.id}); err != nil {
 				t.Fatalf("AddTorrent: %v", err)
 			}
 
@@ -78,7 +79,7 @@ func TestWatchDirAddTorrentWritesNamedFile(t *testing.T) {
 
 func TestWatchDirAddTorrentRequiresTorrentID(t *testing.T) {
 	wd, _, watchDir := newTestWatchDir(t)
-	if err := wd.AddTorrent([]byte("x"), "name", AddOptions{TorrentID: "  "}); err == nil {
+	if err := wd.AddTorrent(t.Context(), []byte("x"), "name", AddOptions{TorrentID: "  "}); err == nil {
 		t.Fatal("AddTorrent without a torrent ID succeeded, want error")
 	}
 	if got := dirNames(t, watchDir); len(got) != 0 {
@@ -98,7 +99,7 @@ func TestWatchDirAddTorrentRefusesExistingFile(t *testing.T) {
 				t.Fatalf("seed existing file: %v", err)
 			}
 
-			err := wd.AddTorrent([]byte("replacement"), "movie", AddOptions{TorrentID: "1"})
+			err := wd.AddTorrent(t.Context(), []byte("replacement"), "movie", AddOptions{TorrentID: "1"})
 			if !errors.Is(err, os.ErrExist) {
 				t.Fatalf("AddTorrent error = %v, want os.ErrExist", err)
 			}
@@ -132,7 +133,7 @@ func TestWatchDirAddTorrentRefusesSymlinkTarget(t *testing.T) {
 				t.Skipf("symlinks unavailable: %v", err)
 			}
 
-			err := wd.AddTorrent([]byte("payload"), "movie", AddOptions{TorrentID: "1"})
+			err := wd.AddTorrent(t.Context(), []byte("payload"), "movie", AddOptions{TorrentID: "1"})
 			if !errors.Is(err, os.ErrExist) {
 				t.Fatalf("AddTorrent error = %v, want os.ErrExist", err)
 			}
@@ -155,7 +156,7 @@ func TestWatchDirAddTorrentRenameFallback(t *testing.T) {
 	wd, _, watchDir := newTestWatchDir(t)
 	forceLinkFailure(wd)
 
-	if err := wd.AddTorrent([]byte("payload"), "movie", AddOptions{TorrentID: "2"}); err != nil {
+	if err := wd.AddTorrent(t.Context(), []byte("payload"), "movie", AddOptions{TorrentID: "2"}); err != nil {
 		t.Fatalf("AddTorrent: %v", err)
 	}
 	if got := dirNames(t, watchDir); !slices.Equal(got, []string{"movie.2.torrent"}) {
@@ -216,4 +217,18 @@ func FuzzWatchFileName(f *testing.F) {
 			t.Errorf("%q has a character that Windows rejects", got)
 		}
 	})
+}
+
+func TestWatchDirAddTorrentStopsWhenContextIsCanceled(t *testing.T) {
+	wd, _, watchDir := newTestWatchDir(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := wd.AddTorrent(ctx, []byte("payload"), "movie", AddOptions{TorrentID: "1"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("AddTorrent error = %v, want context.Canceled", err)
+	}
+	if names := dirNames(t, watchDir); len(names) != 0 {
+		t.Errorf("watch directory holds %v after cancel, want nothing", names)
+	}
 }

@@ -93,7 +93,7 @@ func TestFetchTorrentValidSingleAndMultiFile(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -142,7 +142,7 @@ func TestFetchTorrentValidSingleAndMultiFile(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(srv.Client()))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(srv.Client()))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -177,7 +177,7 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 			}
 
 			cfg := newTestArchiverConfig("https://ptp.test")
-			c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+			c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
 			if err != nil {
 				t.Fatalf("NewClient: %v", err)
 			}
@@ -202,7 +202,7 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 
 		injected := &http.Client{Timeout: 40 * time.Millisecond}
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(injected))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(injected))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -231,7 +231,7 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(&http.Client{Timeout: 40 * time.Millisecond}))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(&http.Client{Timeout: 40 * time.Millisecond}))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -251,7 +251,7 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -280,7 +280,7 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -334,7 +334,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -365,7 +365,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		t.Cleanup(ptpSrv.Close)
 
 		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -385,7 +385,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		t.Cleanup(ptpSrv.Close)
 
 		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -421,7 +421,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		t.Cleanup(ptpSrv.Close)
 
 		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -448,7 +448,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		t.Cleanup(tlsSrv.Close)
 
 		cfg := newTestArchiverConfig(tlsSrv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(tlsSrv.Client()))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(tlsSrv.Client()))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -474,7 +474,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		t.Cleanup(tlsSrv.Close)
 
 		cfg := newTestArchiverConfig(tlsSrv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(tlsSrv.Client()))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(tlsSrv.Client()))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -508,7 +508,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		t.Cleanup(ptpSrv.Close)
 
 		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -528,7 +528,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		t.Cleanup(ptpSrv.Close)
 
 		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -555,7 +555,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 			},
 		}
 		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(injected))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(injected))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -613,7 +613,7 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		}
 
 		cfg := newTestArchiverConfig("http://ptp.test")
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -672,7 +672,7 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 		cfg := newTestArchiverConfig(srv.URL)
 		cfg.Containers["movies"] = config.Container{Size: "5T", WatchDir: watchDir}
 
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -715,7 +715,7 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 		cfg := newTestArchiverConfig(srv.URL)
 		cfg.Containers["movies"] = config.Container{Size: "5T", WatchDir: watchDir}
 
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -771,7 +771,7 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 		}
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -802,7 +802,7 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -840,7 +840,7 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -916,7 +916,7 @@ func TestFetchTorrentArchiveResponseValidation(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			cfg := newTestArchiverConfig(srv.URL)
-			c, err := NewClient(cfg, "dev", "none", "unknown")
+			c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 			if err != nil {
 				t.Fatalf("NewClient: %v", err)
 			}
@@ -1078,7 +1078,7 @@ func TestFetchTorrentPayloadValidation(t *testing.T) {
 			cfg := newTestArchiverConfig(srv.URL)
 			cfg.Containers["movies"] = config.Container{Size: "5T", WatchDir: watchDir}
 
-			c, err := NewClient(cfg, "dev", "none", "unknown")
+			c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 			if err != nil {
 				t.Fatalf("NewClient: %v", err)
 			}
@@ -1162,7 +1162,7 @@ func TestFetchTorrentPayloadValidation(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			cfg := newTestArchiverConfig(srv.URL)
-			c, err := NewClient(cfg, "dev", "none", "unknown")
+			c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 			if err != nil {
 				t.Fatalf("NewClient: %v", err)
 			}
@@ -1235,7 +1235,7 @@ func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown")
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -1277,7 +1277,7 @@ func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
 		}
 
 		cfg := newTestArchiverConfig("https://ptp.test")
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -1314,7 +1314,7 @@ func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
 		}
 
 		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
 		if err != nil {
 			t.Fatalf("NewClient: %v", err)
 		}
@@ -1386,7 +1386,7 @@ func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
 				}
 
 				cfg := newTestArchiverConfig(tc.origin)
-				c, err := NewClient(cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+				c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
 				if err != nil {
 					t.Fatalf("NewClient: %v", err)
 				}

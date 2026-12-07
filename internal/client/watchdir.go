@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -37,7 +38,11 @@ func NewWatchDirClient(watchDir string) (*WatchDirClient, error) {
 	}, nil
 }
 
-func (c *WatchDirClient) AddTorrent(torrentData []byte, name string, opts AddOptions) error {
+func (c *WatchDirClient) AddTorrent(ctx context.Context, torrentData []byte, name string, opts AddOptions) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	fileName, err := watchFileName(name, opts.TorrentID)
 	if err != nil {
 		return err
@@ -145,6 +150,6 @@ func sanitizeFileNamePart(s string, maxBytes int) string {
 	return out
 }
 
-func (c *WatchDirClient) CountStalledTorrents(category string) (int, error) {
-	return 0, nil
+func (c *WatchDirClient) Close() error {
+	return nil
 }
