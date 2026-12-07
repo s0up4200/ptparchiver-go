@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/s0up4200/ptparchiver-go/internal/config"
@@ -26,7 +27,7 @@ func (o *Opener) Open(ctx context.Context, container config.Container) (TorrentC
 
 	name := container.EffectiveClient()
 	if name == "" {
-		return nil, fmt.Errorf("container must specify either watchDir or client")
+		return nil, errors.New("container must specify either watchDir or client")
 	}
 
 	if qbitConfig, ok := o.cfg.QBitClients[name]; ok {
