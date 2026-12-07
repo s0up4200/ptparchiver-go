@@ -70,6 +70,9 @@ func (c *RTorrentClient) CountStalledTorrents(ctx context.Context, category stri
 
 		status, err := c.client.GetStatus(ctx, t)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return 0, fmt.Errorf("failed to get torrent status: %w", ctxErr)
+			}
 			continue
 		}
 
