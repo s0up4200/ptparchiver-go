@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -147,6 +148,13 @@ func loadConfig(path string) (*config.Config, error) {
 	return cfg, nil
 }
 
+func commandContext(cmd *cobra.Command) context.Context {
+	if ctx := cmd.Context(); ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
 func runFetch(cmd *cobra.Command, args []string) error {
 	configPath, err := findConfig()
 	if err != nil {
@@ -164,11 +172,12 @@ func runFetch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to create client: %w", err)
 	}
 
+	ctx := commandContext(cmd)
 	if len(args) == 0 {
-		return client.FetchAll()
+		return client.FetchAll(ctx)
 	}
 
-	return client.FetchForContainer(args[0])
+	return client.FetchForContainer(ctx, args[0])
 }
 
 func runInit(cmd *cobra.Command, args []string) error {
@@ -225,7 +234,8 @@ func runService(cmd *cobra.Command, args []string) error {
 
 	nextRun := time.Now().Add(intervalDuration)
 
-	if err := client.FetchAll(); err != nil {
+	ctx := commandContext(cmd)
+	if err := client.FetchAll(ctx); err != nil {
 		log.Error().Err(err).Msg("failed to fetch torrents")
 	}
 	log.Info().
@@ -234,7 +244,7 @@ func runService(cmd *cobra.Command, args []string) error {
 
 	for range ticker.C {
 		log.Info().Msg("performing scheduled fetch")
-		if err := client.FetchAll(); err != nil {
+		if err := client.FetchAll(ctx); err != nil {
 			log.Error().Err(err).Msg("failed to fetch torrents")
 		}
 		nextRun = time.Now().Add(intervalDuration)

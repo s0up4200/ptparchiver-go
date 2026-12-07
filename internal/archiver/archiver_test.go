@@ -79,7 +79,7 @@ func TestNewClientSkipsUnusedClientWhenWatchDirIsSet(t *testing.T) {
 		t.Fatalf("unused qBittorrent client received %d requests during NewClient, want 0", got)
 	}
 
-	if err := c.FetchForContainer("both"); err != nil {
+	if err := c.FetchForContainer(t.Context(), "both"); err != nil {
 		t.Fatalf("FetchForContainer: %v", err)
 	}
 	if got := qbitHits.Load(); got != 0 {
@@ -115,7 +115,7 @@ func TestFetchForContainerDoesNotDefaultEmptyBaseURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	if err := c.FetchForContainer("watch"); err == nil {
+	if err := c.FetchForContainer(t.Context(), "watch"); err == nil {
 		t.Fatal("FetchForContainer succeeded with empty BaseURL, want error")
 	}
 }
