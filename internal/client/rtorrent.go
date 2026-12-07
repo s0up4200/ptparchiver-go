@@ -6,33 +6,33 @@ import (
 
 	rtorrent "github.com/autobrr/go-rtorrent"
 	"github.com/rs/zerolog/log"
+
+	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
 type RTorrentClient struct {
 	client *rtorrent.Client
 }
 
-func NewRTorrentClient(url, basicUser, basicPass string) (*RTorrentClient, error) {
-	cfg := rtorrent.Config{
-		Addr:      url,
-		BasicUser: basicUser,
-		BasicPass: basicPass,
-	}
+func NewRTorrentClient(ctx context.Context, cfg config.RTorrConfig) (*RTorrentClient, error) {
+	rt := rtorrent.NewClient(rtorrent.Config{
+		Addr:      cfg.URL,
+		BasicUser: cfg.BasicUser,
+		BasicPass: cfg.BasicPass,
+	})
 
-	rt := rtorrent.NewClient(cfg)
-
-	if _, err := rt.Name(context.Background()); err != nil {
-		log.Error().Err(err).Str("url", url).Msg("failed to connect to rtorrent")
+	if _, err := rt.Name(ctx); err != nil {
+		log.Error().Err(err).Str("url", cfg.URL).Msg("failed to connect to rtorrent")
 		return nil, fmt.Errorf("failed to connect to rtorrent: %w", err)
 	}
 
-	log.Debug().Str("url", url).Msg("connected to rtorrent")
+	log.Debug().Str("url", cfg.URL).Msg("connected to rtorrent")
 	return &RTorrentClient{
 		client: rt,
 	}, nil
 }
 
-func (c *RTorrentClient) AddTorrent(torrentData []byte, name string, opts AddOptions) error {
+func (c *RTorrentClient) AddTorrent(ctx context.Context, torrentData []byte, name string, opts AddOptions) error {
 	log.Debug().
 		Str("name", name).
 		Interface("options", opts).
@@ -44,11 +44,11 @@ func (c *RTorrentClient) AddTorrent(torrentData []byte, name string, opts AddOpt
 	}
 
 	if opts.Paused {
-		if err := c.client.AddTorrentStopped(context.Background(), torrentData, extraArgs...); err != nil {
+		if err := c.client.AddTorrentStopped(ctx, torrentData, extraArgs...); err != nil {
 			return fmt.Errorf("failed to add torrent: %w", err)
 		}
 	} else {
-		if err := c.client.AddTorrent(context.Background(), torrentData, extraArgs...); err != nil {
+		if err := c.client.AddTorrent(ctx, torrentData, extraArgs...); err != nil {
 			return fmt.Errorf("failed to add torrent: %w", err)
 		}
 	}
@@ -56,9 +56,8 @@ func (c *RTorrentClient) AddTorrent(torrentData []byte, name string, opts AddOpt
 	return nil
 }
 
-func (c *RTorrentClient) CountStalledTorrents(category string) (int, error) {
-
-	torrents, err := c.client.GetTorrents(context.Background(), rtorrent.ViewMain)
+func (c *RTorrentClient) CountStalledTorrents(ctx context.Context, category string) (int, error) {
+	torrents, err := c.client.GetTorrents(ctx, rtorrent.ViewMain)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get torrents: %w", err)
 	}
@@ -69,7 +68,7 @@ func (c *RTorrentClient) CountStalledTorrents(category string) (int, error) {
 			continue
 		}
 
-		status, err := c.client.GetStatus(context.Background(), t)
+		status, err := c.client.GetStatus(ctx, t)
 		if err != nil {
 			continue
 		}
@@ -85,4 +84,8 @@ func (c *RTorrentClient) CountStalledTorrents(category string) (int, error) {
 		Msg("counted incomplete torrents")
 
 	return stalledCount, nil
+}
+
+func (c *RTorrentClient) Close() error {
+	return nil
 }

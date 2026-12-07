@@ -2,9 +2,12 @@ package archiver
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/docker/go-units"
@@ -19,8 +22,32 @@ func init() {
 	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.RFC3339})
 }
 
+type ClientOpener interface {
+	Open(ctx context.Context, container config.Container) (client.TorrentClient, error)
+}
+
+type Option func(*clientOptions)
+
+type clientOptions struct {
+	httpClient *http.Client
+	opener     ClientOpener
+}
+
+func WithHTTPClient(hc *http.Client) Option {
+	return func(o *clientOptions) {
+		o.httpClient = hc
+	}
+}
+
+func WithClientOpener(opener ClientOpener) Option {
+	return func(o *clientOptions) {
+		o.opener = opener
+	}
+}
+
 type Client struct {
 	cfg        *config.Config
+	opener     ClientOpener
 	clients    map[string]client.TorrentClient
 	httpClient *http.Client
 	log        zerolog.Logger
@@ -28,12 +55,16 @@ type Client struct {
 
 const serverVersion = "0.10.0"
 
-func NewClient(cfg *config.Config, ver, commit, date string, opts ...Option) (*Client, error) {
+func NewClient(ctx context.Context, cfg *config.Config, ver, commit, date string, opts ...Option) (*Client, error) {
 	var options clientOptions
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&options)
 		}
+	}
+	opener := options.opener
+	if opener == nil {
+		opener = client.NewOpener(cfg)
 	}
 
 	logger := log.With().Logger()
@@ -42,103 +73,51 @@ func NewClient(cfg *config.Config, ver, commit, date string, opts ...Option) (*C
 		Str("serverVersion", serverVersion).
 		Msg("initializing PTP archiver")
 
-	clients := make(map[string]client.TorrentClient)
-
-	activeClients := make(map[string]struct{})
-	for _, container := range cfg.Containers {
-		if clientName := container.EffectiveClient(); clientName != "" {
-			activeClients[clientName] = struct{}{}
-		}
-	}
-
-	for name, qbitConfig := range cfg.QBitClients {
-		if _, isActive := activeClients[name]; !isActive {
-			logger.Debug().
-				Str("client", name).
-				Msg("skipping unused qBittorrent client")
-			continue
-		}
-
-		logger.Debug().
-			Str("client", name).
-			Msg("connecting to qBittorrent client")
-
-		qb, err := client.NewQBitClient(
-			qbitConfig.URL,
-			qbitConfig.Username,
-			qbitConfig.Password,
-			qbitConfig.BasicUser,
-			qbitConfig.BasicPass,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to initialize qbittorrent client %s: %w", name, err)
-		}
-
-		logger.Info().
-			Str("client", name).
-			Msg("successfully connected to qBittorrent client")
-
-		clients[name] = qb
-	}
-
-	for name, rtorrConfig := range cfg.RTorrClients {
-		if _, isActive := activeClients[name]; !isActive {
-			logger.Debug().
-				Str("client", name).
-				Msg("skipping unused rTorrent client")
-			continue
-		}
-
-		logger.Debug().
-			Str("client", name).
-			Msg("connecting to rTorrent client")
-
-		rt, err := client.NewRTorrentClient(
-			rtorrConfig.URL,
-			rtorrConfig.BasicUser,
-			rtorrConfig.BasicPass,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to initialize rtorrent client %s: %w", name, err)
-		}
-
-		logger.Info().
-			Str("client", name).
-			Msg("successfully connected to rTorrent client")
-
-		clients[name] = rt
-	}
-
-	for name, delugeConfig := range cfg.DelugeClients {
-		if _, isActive := activeClients[name]; !isActive {
-			logger.Debug().
-				Str("client", name).
-				Msg("skipping unused Deluge client")
-			continue
-		}
-
-		logger.Debug().
-			Str("client", name).
-			Msg("connecting to Deluge client")
-
-		dc, err := client.NewDelugeClient(delugeConfig)
-		if err != nil {
-			return nil, fmt.Errorf("failed to initialize deluge client %s: %w", name, err)
-		}
-
-		logger.Info().
-			Str("client", name).
-			Msg("successfully connected to Deluge client")
-
-		clients[name] = dc
-	}
-
-	return &Client{
+	c := &Client{
 		cfg:        cfg,
-		clients:    clients,
+		opener:     opener,
+		clients:    make(map[string]client.TorrentClient),
 		httpClient: newPTPHTTPClient(options.httpClient),
 		log:        logger,
-	}, nil
+	}
+
+	activeClients := make(map[string]config.Container)
+	for _, name := range slices.Sorted(maps.Keys(cfg.Containers)) {
+		container := cfg.Containers[name]
+		clientName := container.EffectiveClient()
+		if _, seen := activeClients[clientName]; clientName != "" && !seen {
+			activeClients[clientName] = container
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(activeClients)) {
+		logger.Debug().
+			Str("client", name).
+			Msg("connecting to torrent client")
+
+		tc, err := opener.Open(ctx, activeClients[name])
+		if err != nil {
+			return nil, errors.Join(err, c.Close())
+		}
+
+		logger.Info().
+			Str("client", name).
+			Msg("successfully connected to torrent client")
+
+		c.clients[name] = tc
+	}
+
+	return c, nil
+}
+
+func (c *Client) Close() error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(c.clients)) {
+		if err := c.clients[name].Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close client %s: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (c *Client) FetchForContainer(ctx context.Context, name string) error {
@@ -148,16 +127,19 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 		return fmt.Errorf("container %s not found", name)
 	}
 
-	// Get or create appropriate client
 	var torrentClient client.TorrentClient
-	var err error
-
 	if container.UsesWatchDir() {
-		torrentClient, err = client.NewWatchDirClient(container.WatchDir)
+		watchClient, err := c.opener.Open(ctx, container)
 		if err != nil {
 			c.log.Error().Err(err).Str("watchDir", container.WatchDir).Msg("failed to create watch directory client")
-			return fmt.Errorf("failed to create watch directory client: %w", err)
+			return err
 		}
+		defer func() {
+			if err := watchClient.Close(); err != nil {
+				c.log.Warn().Err(err).Str("container", name).Msg("failed to close watch directory client")
+			}
+		}()
+		torrentClient = watchClient
 	} else if clientName := container.EffectiveClient(); clientName != "" {
 		torrentClient, ok = c.clients[clientName]
 		if !ok {
@@ -169,11 +151,8 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 		return fmt.Errorf("container %s must specify either watchDir or client", name)
 	}
 
-	_, isQbit := torrentClient.(*client.QBitClient)
-	_, isRtorr := torrentClient.(*client.RTorrentClient)
-
-	if (isQbit || isRtorr) && container.MaxStalled > 0 {
-		stalledCount, err := torrentClient.CountStalledTorrents(container.Category)
+	if counter, countsStalled := torrentClient.(client.StalledCounter); countsStalled && container.MaxStalled > 0 {
+		stalledCount, err := counter.CountStalledTorrents(ctx, container.Category)
 		if err != nil {
 			return err
 		}
@@ -198,8 +177,9 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 
 	spaceReporter, checksSpace := torrentClient.(client.FreeSpaceReporter)
 	var freeSpace uint64
+	var err error
 	if checksSpace {
-		freeSpace, err = spaceReporter.GetFreeSpace()
+		freeSpace, err = spaceReporter.GetFreeSpace(ctx)
 		if err != nil {
 			c.log.Error().
 				Err(err).
@@ -229,7 +209,7 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 	}
 
 	if checksSpace {
-		freeSpace, err = spaceReporter.GetFreeSpace()
+		freeSpace, err = spaceReporter.GetFreeSpace(ctx)
 		if err != nil {
 			c.log.Error().
 				Err(err).
@@ -276,7 +256,7 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 		TorrentID: fetched.ID,
 	}
 
-	if err := torrentClient.AddTorrent(fetched.Data, fetched.Name, opts); err != nil {
+	if err := torrentClient.AddTorrent(ctx, fetched.Data, fetched.Name, opts); err != nil {
 		c.log.Error().
 			Err(err).
 			Str("container", name).

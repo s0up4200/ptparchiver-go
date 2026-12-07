@@ -1,5 +1,10 @@
 package client
 
+import (
+	"context"
+	"io"
+)
+
 type AddOptions struct {
 	Category  string
 	Tags      []string
@@ -8,10 +13,14 @@ type AddOptions struct {
 }
 
 type TorrentClient interface {
-	AddTorrent(torrentData []byte, name string, opts AddOptions) error
-	CountStalledTorrents(category string) (int, error)
+	AddTorrent(ctx context.Context, torrentData []byte, name string, opts AddOptions) error
+	io.Closer
+}
+
+type StalledCounter interface {
+	CountStalledTorrents(ctx context.Context, category string) (int, error)
 }
 
 type FreeSpaceReporter interface {
-	GetFreeSpace() (uint64, error)
+	GetFreeSpace(ctx context.Context) (uint64, error)
 }

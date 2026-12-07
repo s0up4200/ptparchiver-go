@@ -17,12 +17,12 @@ type DelugeClient struct {
 		Connect(context.Context) error
 		AddTorrentFile(ctx context.Context, filename, contents string, options *deluge.Options) (string, error)
 		GetFreeSpace(ctx context.Context, path string) (int64, error)
-		TorrentsStatus(ctx context.Context, state deluge.TorrentState, ids []string) (map[string]*deluge.TorrentStatus, error)
 		LabelPlugin(ctx context.Context) (*deluge.LabelPlugin, error)
+		Close() error
 	}
 }
 
-func NewDelugeClient(cfg config.DelugeConfig) (*DelugeClient, error) {
+func NewDelugeClient(ctx context.Context, cfg config.DelugeConfig) (*DelugeClient, error) {
 	settings := deluge.Settings{
 		Hostname:         cfg.Host,
 		Port:             uint(cfg.Port),
@@ -32,7 +32,7 @@ func NewDelugeClient(cfg config.DelugeConfig) (*DelugeClient, error) {
 	}
 
 	v2client := deluge.NewV2(settings)
-	err := v2client.Connect(context.Background())
+	err := v2client.Connect(ctx)
 	if err == nil {
 		return &DelugeClient{
 			client: v2client,
@@ -40,7 +40,7 @@ func NewDelugeClient(cfg config.DelugeConfig) (*DelugeClient, error) {
 	}
 
 	v1client := deluge.NewV1(settings)
-	err = v1client.Connect(context.Background())
+	err = v1client.Connect(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to deluge: %w", err)
 	}
@@ -50,7 +50,7 @@ func NewDelugeClient(cfg config.DelugeConfig) (*DelugeClient, error) {
 	}, nil
 }
 
-func (c *DelugeClient) AddTorrent(torrentData []byte, name string, opts AddOptions) error {
+func (c *DelugeClient) AddTorrent(ctx context.Context, torrentData []byte, name string, opts AddOptions) error {
 	fileContentBase64 := base64.StdEncoding.EncodeToString(torrentData)
 
 	options := deluge.Options{}
@@ -58,19 +58,19 @@ func (c *DelugeClient) AddTorrent(torrentData []byte, name string, opts AddOptio
 		options.AddPaused = new(true)
 	}
 
-	hash, err := c.client.AddTorrentFile(context.Background(), name, fileContentBase64, &options)
+	hash, err := c.client.AddTorrentFile(ctx, name, fileContentBase64, &options)
 	if err != nil {
 		return fmt.Errorf("failed to add torrent: %w", err)
 	}
 
 	if opts.Category != "" {
-		labelPlugin, err := c.client.LabelPlugin(context.Background())
+		labelPlugin, err := c.client.LabelPlugin(ctx)
 		if err != nil {
 			return fmt.Errorf("torrent added to deluge, but getting the label plugin failed: %w", err)
 		}
 
 		if labelPlugin != nil {
-			if err := delugeSetOrCreateTorrentLabel(context.Background(), labelPlugin, name, hash, opts.Category); err != nil {
+			if err := delugeSetOrCreateTorrentLabel(ctx, labelPlugin, name, hash, opts.Category); err != nil {
 				return fmt.Errorf("torrent added to deluge, but setting label %q failed: %w", opts.Category, err)
 			}
 		}
@@ -99,8 +99,8 @@ func delugeSetOrCreateTorrentLabel(ctx context.Context, plugin *deluge.LabelPlug
 	return nil
 }
 
-func (c *DelugeClient) GetFreeSpace() (uint64, error) {
-	freeSpace, err := c.client.GetFreeSpace(context.Background(), "")
+func (c *DelugeClient) GetFreeSpace(ctx context.Context) (uint64, error) {
+	freeSpace, err := c.client.GetFreeSpace(ctx, "")
 	if err != nil {
 		return 0, fmt.Errorf("failed to get free space: %w", err)
 	}
@@ -111,18 +111,9 @@ func (c *DelugeClient) GetFreeSpace() (uint64, error) {
 	return uint64(freeSpace), nil
 }
 
-func (c *DelugeClient) CountStalledTorrents(category string) (int, error) {
-	torrents, err := c.client.TorrentsStatus(context.Background(), deluge.StateDownloading, nil)
-	if err != nil {
-		return 0, fmt.Errorf("failed to get session state: %w", err)
+func (c *DelugeClient) Close() error {
+	if c == nil || c.client == nil {
+		return nil
 	}
-
-	stalledCount := 0
-	for _, torrent := range torrents {
-		if torrent.State == "Downloading" && torrent.DownloadPayloadRate == 0 {
-			stalledCount++
-		}
-	}
-
-	return stalledCount, nil
+	return c.client.Close()
 }

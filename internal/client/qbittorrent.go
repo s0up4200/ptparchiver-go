@@ -2,39 +2,40 @@
 package client
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	qbittorrent "github.com/autobrr/go-qbittorrent"
 	"github.com/rs/zerolog/log"
+
+	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
 type QBitClient struct {
 	client *qbittorrent.Client
 }
 
-func NewQBitClient(url, username, password, basicUser, basicPass string) (*QBitClient, error) {
-	qbConfig := qbittorrent.Config{
-		Host:      url,
-		Username:  username,
-		Password:  password,
-		BasicUser: basicUser,
-		BasicPass: basicPass,
-	}
-
-	qb := qbittorrent.NewClient(qbConfig)
-	if err := qb.Login(); err != nil {
-		log.Error().Err(err).Str("url", url).Msg("failed to login to qbittorrent")
+func NewQBitClient(ctx context.Context, cfg config.QBitConfig) (*QBitClient, error) {
+	qb := qbittorrent.NewClient(qbittorrent.Config{
+		Host:      cfg.URL,
+		Username:  cfg.Username,
+		Password:  cfg.Password,
+		BasicUser: cfg.BasicUser,
+		BasicPass: cfg.BasicPass,
+	})
+	if err := qb.LoginCtx(ctx); err != nil {
+		log.Error().Err(err).Str("url", cfg.URL).Msg("failed to login to qbittorrent")
 		return nil, fmt.Errorf("failed to login to qbittorrent: %w", err)
 	}
 
-	log.Debug().Str("url", url).Msg("connected to qbittorrent")
+	log.Debug().Str("url", cfg.URL).Msg("connected to qbittorrent")
 	return &QBitClient{
 		client: qb,
 	}, nil
 }
 
-func (c *QBitClient) AddTorrent(torrentData []byte, name string, opts AddOptions) error {
+func (c *QBitClient) AddTorrent(ctx context.Context, torrentData []byte, name string, opts AddOptions) error {
 	log.Debug().
 		Str("name", name).
 		Interface("options", opts).
@@ -46,7 +47,7 @@ func (c *QBitClient) AddTorrent(torrentData []byte, name string, opts AddOptions
 		Tags:     qbitTags(opts.Tags),
 	}
 
-	res, err := c.client.AddTorrentFromMemory(torrentData, qbtOpts.Prepare())
+	res, err := c.client.AddTorrentFromMemoryCtx(ctx, torrentData, qbtOpts.Prepare())
 	if err != nil {
 		return err
 	}
@@ -66,8 +67,8 @@ func qbitTags(tags []string) string {
 	return strings.Join(kept, ",")
 }
 
-func (c *QBitClient) GetFreeSpace() (uint64, error) {
-	space, err := c.client.GetFreeSpaceOnDisk()
+func (c *QBitClient) GetFreeSpace(ctx context.Context) (uint64, error) {
+	space, err := c.client.GetFreeSpaceOnDiskCtx(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get free space from qbittorrent: %w", err)
 	}
@@ -77,8 +78,8 @@ func (c *QBitClient) GetFreeSpace() (uint64, error) {
 	return uint64(space), nil
 }
 
-func (c *QBitClient) CountStalledTorrents(category string) (int, error) {
-	torrents, err := c.client.GetTorrents(qbittorrent.TorrentFilterOptions{
+func (c *QBitClient) CountStalledTorrents(ctx context.Context, category string) (int, error) {
+	torrents, err := c.client.GetTorrentsCtx(ctx, qbittorrent.TorrentFilterOptions{
 		Category: category,
 	})
 	if err != nil {
@@ -99,4 +100,8 @@ func (c *QBitClient) CountStalledTorrents(category string) (int, error) {
 		Msg("counted stalled torrents")
 
 	return stalledCount, nil
+}
+
+func (c *QBitClient) Close() error {
+	return nil
 }

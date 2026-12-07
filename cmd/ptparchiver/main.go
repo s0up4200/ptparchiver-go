@@ -155,6 +155,12 @@ func commandContext(cmd *cobra.Command) context.Context {
 	return context.Background()
 }
 
+func closeArchiver(client *archiver.Client) {
+	if err := client.Close(); err != nil {
+		log.Warn().Err(err).Msg("failed to close torrent clients")
+	}
+}
+
 func runFetch(cmd *cobra.Command, args []string) error {
 	configPath, err := findConfig()
 	if err != nil {
@@ -166,13 +172,14 @@ func runFetch(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	client, err := archiver.NewClient(cfg, version.Version, version.Commit, version.Date)
+	ctx := commandContext(cmd)
+	client, err := archiver.NewClient(ctx, cfg, version.Version, version.Commit, version.Date)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to create client")
 		return fmt.Errorf("failed to create client: %w", err)
 	}
+	defer closeArchiver(client)
 
-	ctx := commandContext(cmd)
 	if len(args) == 0 {
 		return client.FetchAll(ctx)
 	}
@@ -224,17 +231,18 @@ func runService(cmd *cobra.Command, args []string) error {
 		Str("schedule", fmt.Sprintf("every %d minutes", serviceInterval)).
 		Msg("starting archiver service")
 
-	client, err := archiver.NewClient(cfg, version.Version, version.Commit, version.Date)
+	ctx := commandContext(cmd)
+	client, err := archiver.NewClient(ctx, cfg, version.Version, version.Commit, version.Date)
 	if err != nil {
 		return fmt.Errorf("failed to create client: %w", err)
 	}
+	defer closeArchiver(client)
 
 	ticker := time.NewTicker(intervalDuration)
 	defer ticker.Stop()
 
 	nextRun := time.Now().Add(intervalDuration)
 
-	ctx := commandContext(cmd)
 	if err := client.FetchAll(ctx); err != nil {
 		log.Error().Err(err).Msg("failed to fetch torrents")
 	}

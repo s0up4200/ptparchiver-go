@@ -29,18 +29,6 @@ const (
 	maxTorrentBytes         = 32 << 20
 )
 
-type Option func(*clientOptions)
-
-type clientOptions struct {
-	httpClient *http.Client
-}
-
-func WithHTTPClient(hc *http.Client) Option {
-	return func(o *clientOptions) {
-		o.httpClient = hc
-	}
-}
-
 type FetchedTorrent struct {
 	ID        string
 	Name      string

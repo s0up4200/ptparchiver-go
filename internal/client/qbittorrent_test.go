@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
 type fakeQBit struct {
@@ -60,7 +62,7 @@ func newFakeQBit(t *testing.T, f *fakeQBit) *QBitClient {
 	}))
 	t.Cleanup(srv.Close)
 
-	qb, err := NewQBitClient(srv.URL, "admin", "secret", "", "")
+	qb, err := NewQBitClient(t.Context(), config.QBitConfig{URL: srv.URL, Username: "admin", Password: "secret"})
 	if err != nil {
 		t.Fatalf("NewQBitClient: %v", err)
 	}
@@ -103,7 +105,7 @@ func TestQBitAddTorrentSendsOptions(t *testing.T) {
 			fake := &fakeQBit{}
 			qb := newFakeQBit(t, fake)
 
-			if err := qb.AddTorrent([]byte("d4:infod4:name1:aee"), "a", tt.opts); err != nil {
+			if err := qb.AddTorrent(t.Context(), []byte("d4:infod4:name1:aee"), "a", tt.opts); err != nil {
 				t.Fatalf("AddTorrent: %v", err)
 			}
 
@@ -150,7 +152,7 @@ func TestQBitAddTorrentReportsFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			qb := newFakeQBit(t, tt.fake)
-			err := qb.AddTorrent([]byte("d4:infod4:name1:aee"), "a", AddOptions{})
+			err := qb.AddTorrent(t.Context(), []byte("d4:infod4:name1:aee"), "a", AddOptions{})
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("AddTorrent error = %v, want it to contain %q", err, tt.wantErr)
 			}
@@ -159,7 +161,7 @@ func TestQBitAddTorrentReportsFailures(t *testing.T) {
 
 	t.Run("json response without failures succeeds", func(t *testing.T) {
 		qb := newFakeQBit(t, &fakeQBit{addJSON: `{"success_count":1,"pending_count":0,"failure_count":0,"added_torrent_ids":["abc"]}`})
-		if err := qb.AddTorrent([]byte("d4:infod4:name1:aee"), "a", AddOptions{}); err != nil {
+		if err := qb.AddTorrent(t.Context(), []byte("d4:infod4:name1:aee"), "a", AddOptions{}); err != nil {
 			t.Fatalf("AddTorrent: %v", err)
 		}
 	})
@@ -180,7 +182,7 @@ func TestQBitGetFreeSpace(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			qb := newFakeQBit(t, &fakeQBit{freeSpace: tt.reading})
-			got, err := qb.GetFreeSpace()
+			got, err := qb.GetFreeSpace(t.Context())
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("GetFreeSpace = %d, nil; want error", got)
