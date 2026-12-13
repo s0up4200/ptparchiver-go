@@ -39,7 +39,7 @@ The answer shapes of the fake PTP come from what ptparchiver parses. They prove 
 1. Write the test in a `_test.go` file of the package `rig_test`. It can then reach the binary only through the runner.
 2. Script the fake PTP, write the config as the YAML that a user writes, and pass it through `rig.CheckConfig`. Put a path into the YAML with `rig.QuoteYAML`.
 3. Start ptparchiver with one of the three actions. Use `rig.Fetch` with a Container name wherever the scenario checks an exit code.
-4. Assert on effects: the request log of the fake PTP, the exit code, the files. Assert on output only for a torrent ID or a torrent name, as a substring, because the output can hold colour codes. Never assert on the wording of a message.
+4. Assert on effects: the request log of the fake PTP, the exit code, the files. Assert on output only for a torrent ID or a torrent name, as a substring, because the output can hold colour codes, or for a log field with the colour codes removed, as in `scenario_logmode_test.go`. Never assert on the wording of a message.
 5. Never sleep for a fixed time. Poll with `rig.WaitFor`.
 6. Prove the scenario red: make one change to the program that the scenario must catch, and run it. Name that change and show the failing run in the pull request.
 

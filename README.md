@@ -230,6 +230,8 @@ ptparchiver help
 
 `fetch` and `run` connect to a torrent client only when they work on a container that uses it. A client that is down fails its own containers and no others. `fetch` without a container name goes through the containers in the order of their names and exits with a non-zero code when one of them failed. The error names the failed containers.
 
+Each log line of `fetch` and `run` holds a `mode` field with the name of the command (`mode=fetch` or `mode=run`), so the lines of a manual `fetch` can be told from the lines of the service.
+
 ### Running as a Service
 
 The `run` command starts ptparchiver in service mode, continuously fetching torrents at a specified interval. The interval can be configured in three ways (in order of precedence):
