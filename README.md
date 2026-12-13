@@ -142,8 +142,6 @@ deluge:
     port: 58846 # Deluge daemon port
     username: admin # Deluge daemon username
     password: adminadmin # Deluge daemon password
-    basicUser: "" # Optional HTTP basic auth
-    basicPass: "" # Optional HTTP basic auth
 
 # Define archive containers
 containers:
@@ -178,7 +176,7 @@ interval: 360 # Minutes between fetch attempts when running as a service (defaul
 ### Container Settings Explained
 
 - `size`: Total storage allocation for this container. This is used by PTP to track total allocation, not for local space management.
-- `maxStalled`: When this many torrents in the container have stalled downloads (not uploads), the client will stop fetching new torrents until some complete or are removed. A download is considered stalled when it cannot progress due to no available peers. This setting works with qBittorrent and rTorrent containers but has no effect on Deluge or watchDir containers.
+- `maxStalled`: When this many torrents in the container have stalled downloads (not uploads), the client will stop fetching new torrents until some complete or are removed. A download is considered stalled when it cannot progress due to no available peers. On rTorrent, every incomplete torrent in the category with a download rate of zero counts, also one that is stopped. This setting works with qBittorrent and rTorrent containers but has no effect on Deluge or watchDir containers.
 - `category`: Category/label to assign to downloaded torrents (qBittorrent, rTorrent, and Deluge; ignored for watchDir containers)
 - `tags`: Optional tags to assign to downloaded torrents (qBittorrent only)
 - `client`: Which torrent client configuration to use for this container (required for qBittorrent, rTorrent, and Deluge containers)

@@ -45,6 +45,8 @@ The answer shapes of the fake PTP come from what ptparchiver parses. They prove 
 
 A config key that can hold a host must be added to the guard before a scenario can use it, with a refusal test.
 
+A fault that no real client shows on request, such as a status read that fails, needs a fake of that client: an HTTP server on `127.0.0.1` in the test file, as in `scenario_rtorrent_status_test.go`. Such a scenario needs no container and runs in `go test ./...`.
+
 A scenario that needs a container goes in a file with `//go:build rig`. A handle refuses to start a container without that tag, so `go test ./...` never starts one. Container scenarios share one container for each client and run one after the other, so they do not call `t.Parallel`. A torrent takes its name from the scenario (`declaredTorrent`), so two scenarios never add the same info hash. Poll for the state that the scenario expects (`waitForState`): a client can answer an add before it has the torrent, and it sets some fields a moment later.
 
 ## A torrent that downloads

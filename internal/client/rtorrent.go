@@ -64,7 +64,7 @@ func (c *RTorrentClient) CountStalledTorrents(ctx context.Context, category stri
 
 	stalledCount := 0
 	for _, t := range torrents {
-		if t.Label != category {
+		if t.Label != category || t.Completed {
 			continue
 		}
 
@@ -73,10 +73,10 @@ func (c *RTorrentClient) CountStalledTorrents(ctx context.Context, category stri
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return 0, fmt.Errorf("failed to get torrent status: %w", ctxErr)
 			}
-			continue
+			return 0, fmt.Errorf("failed to get the status of torrent %s: %w", t.Name, err)
 		}
 
-		if !status.Completed {
+		if !status.Completed && status.DownRate == 0 {
 			stalledCount++
 		}
 	}
@@ -84,7 +84,7 @@ func (c *RTorrentClient) CountStalledTorrents(ctx context.Context, category stri
 	log.Debug().
 		Str("category", category).
 		Int("stalledCount", stalledCount).
-		Msg("counted incomplete torrents")
+		Msg("counted stalled torrents")
 
 	return stalledCount, nil
 }

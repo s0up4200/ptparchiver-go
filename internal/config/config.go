@@ -50,12 +50,10 @@ type RTorrConfig struct {
 }
 
 type DelugeConfig struct {
-	Host      string `yaml:"host"`
-	Port      int    `yaml:"port"`
-	Username  string `yaml:"username"`
-	Password  string `yaml:"password"`
-	BasicUser string `yaml:"basicUser"`
-	BasicPass string `yaml:"basicPass"`
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
 }
 
 type Container struct {

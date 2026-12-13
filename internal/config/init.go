@@ -27,7 +27,6 @@ const sampleConfigHeader = `# PTP Archiver Configuration
 # - Host: hostname or IP address of the Deluge daemon
 # - Port: Deluge daemon port (default: 58846)
 # - Username and Password for the Deluge daemon
-# - Optional HTTP basic auth credentials
 #
 # For watch directories:
 # - Just specify the path where .torrent files should be saved
@@ -59,12 +58,10 @@ func sampleConfig() Config {
 		},
 		DelugeClients: map[string]DelugeConfig{
 			"deluge-local": {
-				Host:      "localhost",
-				Port:      58846,
-				Username:  "admin",
-				Password:  "adminadmin",
-				BasicUser: "",
-				BasicPass: "",
+				Host:     "localhost",
+				Port:     58846,
+				Username: "admin",
+				Password: "adminadmin",
 			},
 		},
 		Containers: map[string]Container{

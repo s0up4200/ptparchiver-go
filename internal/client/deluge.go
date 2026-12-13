@@ -12,15 +12,17 @@ import (
 	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
+type delugeRPC interface {
+	Connect(context.Context) error
+	AddTorrentFile(ctx context.Context, filename, contents string, options *deluge.Options) (string, error)
+	GetFreeSpace(ctx context.Context, path string) (int64, error)
+	TorrentsStatus(ctx context.Context, state deluge.TorrentState, hashes []string) (map[string]*deluge.TorrentStatus, error)
+	LabelPlugin(ctx context.Context) (*deluge.LabelPlugin, error)
+	Close() error
+}
+
 type DelugeClient struct {
-	client interface {
-		Connect(context.Context) error
-		AddTorrentFile(ctx context.Context, filename, contents string, options *deluge.Options) (string, error)
-		GetFreeSpace(ctx context.Context, path string) (int64, error)
-		TorrentsStatus(ctx context.Context, state deluge.TorrentState, hashes []string) (map[string]*deluge.TorrentStatus, error)
-		LabelPlugin(ctx context.Context) (*deluge.LabelPlugin, error)
-		Close() error
-	}
+	client delugeRPC
 }
 
 func NewDelugeClient(ctx context.Context, cfg config.DelugeConfig) (*DelugeClient, error) {
@@ -32,23 +34,25 @@ func NewDelugeClient(ctx context.Context, cfg config.DelugeConfig) (*DelugeClien
 		ReadWriteTimeout: time.Second * 30,
 	}
 
-	v2client := deluge.NewV2(settings)
-	err := v2client.Connect(ctx)
-	if err == nil {
-		return &DelugeClient{
-			client: v2client,
-		}, nil
-	}
-
-	v1client := deluge.NewV1(settings)
-	err = v1client.Connect(ctx)
+	rpc, err := connectDeluge(ctx, deluge.NewV2(settings), deluge.NewV1(settings))
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to deluge: %w", err)
+		return nil, err
 	}
+	return &DelugeClient{client: rpc}, nil
+}
 
-	return &DelugeClient{
-		client: v1client,
-	}, nil
+func connectDeluge(ctx context.Context, v2, v1 delugeRPC) (delugeRPC, error) {
+	v2Err := v2.Connect(ctx)
+	if v2Err == nil {
+		return v2, nil
+	}
+	_ = v2.Close()
+
+	if v1Err := v1.Connect(ctx); v1Err != nil {
+		_ = v1.Close()
+		return nil, fmt.Errorf("failed to connect to deluge: v2 protocol: %w; v1 protocol: %w", v2Err, v1Err)
+	}
+	return v1, nil
 }
 
 func (c *DelugeClient) AddTorrent(ctx context.Context, torrentData []byte, name string, opts AddOptions) error {
@@ -62,6 +66,9 @@ func (c *DelugeClient) AddTorrent(ctx context.Context, torrentData []byte, name 
 	hash, err := c.client.AddTorrentFile(ctx, name, fileContentBase64, &options)
 	if err != nil {
 		return fmt.Errorf("failed to add torrent: %w", err)
+	}
+	if hash == "" {
+		return errors.New("deluge did not add the torrent: it answered without a torrent hash, as it does for a torrent that it already has")
 	}
 
 	if opts.Category != "" {
