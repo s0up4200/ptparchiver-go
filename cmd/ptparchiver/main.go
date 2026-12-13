@@ -173,7 +173,7 @@ func runFetch(cmd *cobra.Command, args []string) error {
 	}
 
 	ctx := commandContext(cmd)
-	client, err := archiver.NewClient(ctx, cfg, version.Version, version.Commit, version.Date)
+	client, err := archiver.NewClient(ctx, cfg, version.Version)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to create client")
 		return fmt.Errorf("failed to create client: %w", err)
@@ -232,7 +232,7 @@ func runService(cmd *cobra.Command, args []string) error {
 		Msg("starting archiver service")
 
 	ctx := commandContext(cmd)
-	client, err := archiver.NewClient(ctx, cfg, version.Version, version.Commit, version.Date)
+	client, err := archiver.NewClient(ctx, cfg, version.Version)
 	if err != nil {
 		return fmt.Errorf("failed to create client: %w", err)
 	}

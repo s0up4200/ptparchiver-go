@@ -3,15 +3,13 @@ package archiver
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/s0up4200/ptparchiver-go/internal/client"
 	"github.com/s0up4200/ptparchiver-go/internal/config"
+	"github.com/s0up4200/ptparchiver-go/internal/ptp"
 )
 
 type addedTorrent struct {
@@ -88,51 +86,41 @@ func (o *fakeOpener) Open(_ context.Context, container config.Container) (client
 	return tc, nil
 }
 
-type fakePTPServer struct {
-	url          string
-	archiveHits  atomic.Int32
-	torrentBytes []byte
+type fakePTP struct {
+	torrent  ptp.FetchedTorrent
+	err      error
+	requests []ptp.FetchRequest
 }
 
-func startFakePTP(t *testing.T, torrentSize int64) *fakePTPServer {
-	t.Helper()
-	f := &fakePTPServer{torrentBytes: mustEncodeBencode(t, map[string]any{
-		"info": map[string]any{"name": "sample-movie", "length": torrentSize},
-	})}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/archive.php":
-			f.archiveHits.Add(1)
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"Status":"Ok","ContainerID":1,"TorrentID":"42"}`))
-		case "/torrents.php":
-			_, _ = w.Write(f.torrentBytes)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	f.url = srv.URL
-	return f
+func newFakePTP(torrentSize int64) *fakePTP {
+	return &fakePTP{torrent: ptp.FetchedTorrent{ID: "42", Name: "sample-movie", TotalSize: torrentSize, Data: []byte("sample-movie torrent")}}
 }
 
-func testConfig(baseURL string, containers map[string]config.Container) *config.Config {
+func (f *fakePTP) Fetch(_ context.Context, request ptp.FetchRequest) (ptp.FetchedTorrent, error) {
+	f.requests = append(f.requests, request)
+	if f.err != nil {
+		return ptp.FetchedTorrent{}, f.err
+	}
+	return f.torrent, nil
+}
+
+func testConfig(containers map[string]config.Container) *config.Config {
 	return &config.Config{
 		ApiUser:    "user",
 		ApiKey:     "key",
-		BaseURL:    baseURL,
+		BaseURL:    "https://ptp.example.invalid",
 		Containers: containers,
 		FetchSleep: config.MinFetchSleep,
 		Interval:   config.DefaultInterval,
 	}
 }
 
-func newMoviesArchiver(t *testing.T, ptp *fakePTPServer, container config.Container, tc client.TorrentClient) *Client {
+func newMoviesArchiver(t *testing.T, source *fakePTP, container config.Container, tc client.TorrentClient) *Client {
 	t.Helper()
 	container.Client = "remote"
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"remote": tc}}
-	cfg := testConfig(ptp.url, map[string]config.Container{"movies": container})
-	c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithClientOpener(opener))
+	cfg := testConfig(map[string]config.Container{"movies": container})
+	c, err := NewClient(t.Context(), cfg, "dev", WithClientOpener(opener), WithPTPSource(source))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -145,7 +133,7 @@ func TestNewClientOpensEachActiveClientOnceInNameOrder(t *testing.T) {
 		"bravo": &fakeTorrentClient{},
 		"zulu":  &fakeTorrentClient{},
 	}}
-	cfg := testConfig("https://ptp.example.invalid", map[string]config.Container{
+	cfg := testConfig(map[string]config.Container{
 		"a-movies":   {Size: "1T", Client: "zulu"},
 		"b-movies":   {Size: "1T", Client: "alpha"},
 		"c-movies":   {Size: "1T", Client: "zulu"},
@@ -154,7 +142,7 @@ func TestNewClientOpensEachActiveClientOnceInNameOrder(t *testing.T) {
 		"f-shadowed": {Size: "1T", Client: "unused", WatchDir: "/watch"},
 	})
 
-	c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithClientOpener(opener))
+	c, err := NewClient(t.Context(), cfg, "dev", WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -172,13 +160,13 @@ func TestNewClientClosesOpenedClientsWhenALaterClientFails(t *testing.T) {
 		clients: map[string]client.TorrentClient{"alpha": alpha, "charlie": &fakeTorrentClient{}},
 		errs:    map[string]error{"bravo": openErr},
 	}
-	cfg := testConfig("https://ptp.example.invalid", map[string]config.Container{
+	cfg := testConfig(map[string]config.Container{
 		"one":   {Size: "1T", Client: "alpha"},
 		"two":   {Size: "1T", Client: "bravo"},
 		"three": {Size: "1T", Client: "charlie"},
 	})
 
-	_, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithClientOpener(opener))
+	_, err := NewClient(t.Context(), cfg, "dev", WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
 	if !errors.Is(err, openErr) {
 		t.Fatalf("NewClient error = %v, want %v", err, openErr)
 	}
@@ -194,12 +182,12 @@ func TestCloseClosesEveryStartupClient(t *testing.T) {
 	alpha := &fakeTorrentClient{closeErr: errors.New("socket already gone")}
 	bravo := &fakeTorrentClient{}
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"alpha": alpha, "bravo": bravo}}
-	cfg := testConfig("https://ptp.example.invalid", map[string]config.Container{
+	cfg := testConfig(map[string]config.Container{
 		"one": {Size: "1T", Client: "alpha"},
 		"two": {Size: "1T", Client: "bravo"},
 	})
 
-	c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithClientOpener(opener))
+	c, err := NewClient(t.Context(), cfg, "dev", WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -213,14 +201,13 @@ func TestCloseClosesEveryStartupClient(t *testing.T) {
 }
 
 func TestFetchForContainerUsesWatchDirOverClient(t *testing.T) {
-	ptp := startFakePTP(t, 1024)
 	watch := &fakeTorrentClient{}
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"watch:/watch": watch}}
-	cfg := testConfig(ptp.url, map[string]config.Container{
+	cfg := testConfig(map[string]config.Container{
 		"both": {Size: "5T", Client: "qbit-local", WatchDir: "/watch"},
 	})
 
-	c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithClientOpener(opener))
+	c, err := NewClient(t.Context(), cfg, "dev", WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -242,23 +229,55 @@ func TestFetchForContainerUsesWatchDirOverClient(t *testing.T) {
 	}
 }
 
-func TestFetchForContainerDoesNotDefaultEmptyBaseURL(t *testing.T) {
-	opener := &fakeOpener{clients: map[string]client.TorrentClient{"watch:/watch": &fakeTorrentClient{}}}
-	cfg := testConfig("", map[string]config.Container{"watch": {Size: "1T", WatchDir: "/watch"}})
+func TestNewClientRefusesABadBaseURLBeforeOpeningAClient(t *testing.T) {
+	for _, baseURL := range []string{"", "ptp.example.invalid", "ftp://ptp.example.invalid", "https://", "https://ptp.example.invalid:port"} {
+		t.Run(baseURL, func(t *testing.T) {
+			opener := &fakeOpener{clients: map[string]client.TorrentClient{"remote": &fakeTorrentClient{}}}
+			cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "remote"}})
+			cfg.BaseURL = baseURL
 
-	c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithClientOpener(opener))
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
+			if _, err := NewClient(t.Context(), cfg, "dev", WithClientOpener(opener)); err == nil {
+				t.Fatal("NewClient succeeded, want an error for the base URL")
+			}
+			if len(opener.opened) != 0 {
+				t.Errorf("opened clients = %v, want none before the base URL is accepted", opener.opened)
+			}
+		})
 	}
-	if err := c.FetchForContainer(t.Context(), "watch"); err == nil {
-		t.Fatal("FetchForContainer succeeded with empty BaseURL, want error")
+}
+
+func TestFetchForContainerAsksPTPForTheContainer(t *testing.T) {
+	source := newFakePTP(1024)
+	c := newMoviesArchiver(t, source, config.Container{Size: "5T", MaxStalled: 3}, &fakeTorrentClient{})
+
+	if err := c.FetchForContainer(t.Context(), "movies"); err != nil {
+		t.Fatalf("FetchForContainer: %v", err)
+	}
+	want := ptp.FetchRequest{ContainerName: "movies", ContainerSize: "5T", MaxStalled: 3}
+	if !slices.Equal(source.requests, []ptp.FetchRequest{want}) {
+		t.Errorf("PTP requests = %+v, want one of %+v", source.requests, want)
+	}
+}
+
+func TestFetchForContainerAddsNothingWhenPTPFails(t *testing.T) {
+	source := newFakePTP(1024)
+	source.err = errors.New("PTP API returned error: container full")
+	tc := &fakeTorrentClient{}
+	c := newMoviesArchiver(t, source, config.Container{Size: "5T"}, tc)
+
+	err := c.FetchForContainer(t.Context(), "movies")
+	if !errors.Is(err, source.err) {
+		t.Fatalf("FetchForContainer error = %v, want %v", err, source.err)
+	}
+	if len(tc.adds) != 0 {
+		t.Errorf("client adds = %d, want 0", len(tc.adds))
 	}
 }
 
 func TestFetchForContainerSendsContainerOptionsToClient(t *testing.T) {
-	ptp := startFakePTP(t, 1024)
+	source := newFakePTP(1024)
 	tc := &fakeTorrentClient{}
-	c := newMoviesArchiver(t, ptp, config.Container{
+	c := newMoviesArchiver(t, source, config.Container{
 		Size:        "5T",
 		Category:    "ptp-archive",
 		Tags:        []string{"archive", "ptp"},
@@ -273,10 +292,10 @@ func TestFetchForContainerSendsContainerOptionsToClient(t *testing.T) {
 	}
 	got := tc.adds[0]
 	want := client.AddOptions{Category: "ptp-archive", Tags: []string{"archive", "ptp"}, Paused: true, TorrentID: "42"}
-	if got.name != "sample-movie" || got.size != len(ptp.torrentBytes) ||
+	if got.name != "sample-movie" || got.size != len(source.torrent.Data) ||
 		got.opts.Category != want.Category || !slices.Equal(got.opts.Tags, want.Tags) ||
 		got.opts.Paused != want.Paused || got.opts.TorrentID != want.TorrentID {
-		t.Errorf("added %+v, want sample-movie with %d bytes and options %+v", got, len(ptp.torrentBytes), want)
+		t.Errorf("added %+v, want sample-movie with %d bytes and options %+v", got, len(source.torrent.Data), want)
 	}
 }
 
@@ -299,9 +318,9 @@ func TestFetchForContainerEnforcesMaxStalled(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ptp := startFakePTP(t, 1024)
+			source := newFakePTP(1024)
 			tc := &fakeStalledClient{stalled: tt.stalled, err: tt.counterErr}
-			c := newMoviesArchiver(t, ptp, config.Container{Size: "5T", Category: "ptp-archive", MaxStalled: tt.maxStalled}, tc)
+			c := newMoviesArchiver(t, source, config.Container{Size: "5T", Category: "ptp-archive", MaxStalled: tt.maxStalled}, tc)
 
 			err := c.FetchForContainer(t.Context(), "movies")
 			if !errors.Is(err, tt.wantErr) {
@@ -311,7 +330,7 @@ func TestFetchForContainerEnforcesMaxStalled(t *testing.T) {
 			if tt.wantFetched {
 				wantHits, wantAdds = 1, 1
 			}
-			if got := int(ptp.archiveHits.Load()); got != wantHits {
+			if got := len(source.requests); got != wantHits {
 				t.Errorf("PTP archive requests = %d, want %d", got, wantHits)
 			}
 			if got := len(tc.adds); got != wantAdds {
@@ -325,9 +344,9 @@ func TestFetchForContainerEnforcesMaxStalled(t *testing.T) {
 }
 
 func TestFetchForContainerIgnoresMaxStalledForClientsThatCannotCount(t *testing.T) {
-	ptp := startFakePTP(t, 1024)
+	source := newFakePTP(1024)
 	tc := &fakeTorrentClient{}
-	c := newMoviesArchiver(t, ptp, config.Container{Size: "5T", MaxStalled: 1}, tc)
+	c := newMoviesArchiver(t, source, config.Container{Size: "5T", MaxStalled: 1}, tc)
 
 	if err := c.FetchForContainer(t.Context(), "movies"); err != nil {
 		t.Fatalf("FetchForContainer: %v", err)
@@ -349,15 +368,15 @@ func TestFetchForContainerChecksFreeSpaceBeforeAskingPTP(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ptp := startFakePTP(t, 1024)
+			source := newFakePTP(1024)
 			tc := &fakeSpaceClient{readings: []freeSpaceReading{tt.reading}}
-			c := newMoviesArchiver(t, ptp, config.Container{Size: "5T"}, tc)
+			c := newMoviesArchiver(t, source, config.Container{Size: "5T"}, tc)
 
 			err := c.FetchForContainer(t.Context(), "movies")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("FetchForContainer error = %v, want error %v", err, tt.wantErr)
 			}
-			if got := ptp.archiveHits.Load(); got != 0 {
+			if got := len(source.requests); got != 0 {
 				t.Errorf("PTP archive requests = %d, want 0", got)
 			}
 			if got := len(tc.adds); got != 0 {
@@ -384,9 +403,9 @@ func TestFetchForContainerReportsAssignedTorrentOnFailure(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ptp := startFakePTP(t, 1024)
+			source := newFakePTP(1024)
 			tc := &fakeSpaceClient{addErr: tt.addErr, readings: tt.readings}
-			c := newMoviesArchiver(t, ptp, config.Container{Size: "5T"}, tc)
+			c := newMoviesArchiver(t, source, config.Container{Size: "5T"}, tc)
 
 			err := c.FetchForContainer(t.Context(), "movies")
 			if err == nil {
@@ -395,7 +414,7 @@ func TestFetchForContainerReportsAssignedTorrentOnFailure(t *testing.T) {
 			if !strings.Contains(err.Error(), "42") || !strings.Contains(err.Error(), tt.wantInErr) {
 				t.Errorf("error %q does not name assigned torrent 42 and %q", err, tt.wantInErr)
 			}
-			if got := ptp.archiveHits.Load(); got != 1 {
+			if got := len(source.requests); got != 1 {
 				t.Errorf("PTP archive requests = %d, want 1", got)
 			}
 			if got := len(tc.adds); got != tt.wantAdds {

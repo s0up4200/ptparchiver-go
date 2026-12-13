@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"os"
 	"slices"
 	"time"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/s0up4200/ptparchiver-go/internal/client"
 	"github.com/s0up4200/ptparchiver-go/internal/config"
+	"github.com/s0up4200/ptparchiver-go/internal/ptp"
 )
 
 func init() {
@@ -26,16 +26,20 @@ type ClientOpener interface {
 	Open(ctx context.Context, container config.Container) (client.TorrentClient, error)
 }
 
+type PTPSource interface {
+	Fetch(ctx context.Context, request ptp.FetchRequest) (ptp.FetchedTorrent, error)
+}
+
 type Option func(*clientOptions)
 
 type clientOptions struct {
-	httpClient *http.Client
-	opener     ClientOpener
+	opener ClientOpener
+	source PTPSource
 }
 
-func WithHTTPClient(hc *http.Client) Option {
+func WithPTPSource(source PTPSource) Option {
 	return func(o *clientOptions) {
-		o.httpClient = hc
+		o.source = source
 	}
 }
 
@@ -46,16 +50,14 @@ func WithClientOpener(opener ClientOpener) Option {
 }
 
 type Client struct {
-	cfg        *config.Config
-	opener     ClientOpener
-	clients    map[string]client.TorrentClient
-	httpClient *http.Client
-	log        zerolog.Logger
+	cfg     *config.Config
+	opener  ClientOpener
+	source  PTPSource
+	clients map[string]client.TorrentClient
+	log     zerolog.Logger
 }
 
-const serverVersion = "0.10.0"
-
-func NewClient(ctx context.Context, cfg *config.Config, ver, commit, date string, opts ...Option) (*Client, error) {
+func NewClient(ctx context.Context, cfg *config.Config, ver string, opts ...Option) (*Client, error) {
 	var options clientOptions
 	for _, opt := range opts {
 		if opt != nil {
@@ -70,15 +72,24 @@ func NewClient(ctx context.Context, cfg *config.Config, ver, commit, date string
 	logger := log.With().Logger()
 	logger.Info().
 		Str("buildVersion", ver).
-		Str("serverVersion", serverVersion).
+		Str("serverVersion", ptp.ServerVersion).
 		Msg("initializing PTP archiver")
 
+	source := options.source
+	if source == nil {
+		ptpSource, err := ptp.New(cfg.BaseURL, cfg.ApiUser, cfg.ApiKey)
+		if err != nil {
+			return nil, err
+		}
+		source = ptpSource
+	}
+
 	c := &Client{
-		cfg:        cfg,
-		opener:     opener,
-		clients:    make(map[string]client.TorrentClient),
-		httpClient: newPTPHTTPClient(options.httpClient),
-		log:        logger,
+		cfg:     cfg,
+		opener:  opener,
+		source:  source,
+		clients: make(map[string]client.TorrentClient),
+		log:     logger,
 	}
 
 	activeClients := make(map[string]config.Container)
@@ -199,7 +210,11 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 		Str("container", name).
 		Msg("fetching torrent for container")
 
-	fetched, err := c.FetchTorrent(ctx, name, container)
+	fetched, err := c.source.Fetch(ctx, ptp.FetchRequest{
+		ContainerName: name,
+		ContainerSize: container.Size,
+		MaxStalled:    container.MaxStalled,
+	})
 	if err != nil {
 		c.log.Error().
 			Err(err).
