@@ -59,12 +59,10 @@ func sampleConfig() Config {
 		},
 		DelugeClients: map[string]DelugeConfig{
 			"deluge-local": {
-				Host:      "localhost",
-				Port:      58846,
-				Username:  "admin",
-				Password:  "adminadmin",
-				BasicUser: "",
-				BasicPass: "",
+				Host:     "localhost",
+				Port:     58846,
+				Username: "admin",
+				Password: "adminadmin",
 			},
 		},
 		Containers: map[string]Container{

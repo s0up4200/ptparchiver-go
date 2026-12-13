@@ -16,11 +16,17 @@ type fakeDelugeRPC struct {
 	statusErr    error
 	addHash      string
 	labelErr     error
+	labelCalls   int
 	closeErr     error
 	closeCalls   int
+	connectErr   error
+	connectCalls int
 }
 
-func (f *fakeDelugeRPC) Connect(context.Context) error { return nil }
+func (f *fakeDelugeRPC) Connect(context.Context) error {
+	f.connectCalls++
+	return f.connectErr
+}
 
 func (f *fakeDelugeRPC) AddTorrentFile(context.Context, string, string, *deluge.Options) (string, error) {
 	return f.addHash, nil
@@ -40,7 +46,68 @@ func (f *fakeDelugeRPC) Close() error {
 }
 
 func (f *fakeDelugeRPC) LabelPlugin(context.Context) (*deluge.LabelPlugin, error) {
+	f.labelCalls++
 	return nil, f.labelErr
+}
+
+func TestConnectDelugeFallsBackFromV2ToV1(t *testing.T) {
+	v2Err := errors.New("v2 handshake refused")
+	v1Err := errors.New("v1 login refused")
+	tests := []struct {
+		name         string
+		v2, v1       *fakeDelugeRPC
+		wantV1       bool
+		wantErrs     []error
+		wantV2Closed int
+		wantV1Closed int
+	}{
+		{name: "a v2 daemon is used and v1 is never tried", v2: &fakeDelugeRPC{}, v1: &fakeDelugeRPC{}},
+		{name: "a v1 daemon is used and the failed v2 connection is closed",
+			v2: &fakeDelugeRPC{connectErr: v2Err}, v1: &fakeDelugeRPC{}, wantV1: true, wantV2Closed: 1},
+		{name: "when both fail, both errors are reported and both connections are closed",
+			v2: &fakeDelugeRPC{connectErr: v2Err}, v1: &fakeDelugeRPC{connectErr: v1Err},
+			wantErrs: []error{v2Err, v1Err}, wantV2Closed: 1, wantV1Closed: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := connectDeluge(t.Context(), tt.v2, tt.v1)
+
+			for _, want := range tt.wantErrs {
+				if !errors.Is(err, want) {
+					t.Errorf("connectDeluge error = %v, want it to hold %v", err, want)
+				}
+			}
+			if len(tt.wantErrs) == 0 {
+				want := delugeRPC(tt.v2)
+				if tt.wantV1 {
+					want = tt.v1
+				}
+				if err != nil || got != want {
+					t.Fatalf("connectDeluge = %v, %v; want the connected client, nil", got, err)
+				}
+			}
+			if !tt.wantV1 && len(tt.wantErrs) == 0 && tt.v1.connectCalls != 0 {
+				t.Errorf("v1 Connect calls = %d, want 0", tt.v1.connectCalls)
+			}
+			if tt.v2.closeCalls != tt.wantV2Closed || tt.v1.closeCalls != tt.wantV1Closed {
+				t.Errorf("Close calls v2 = %d, v1 = %d; want %d, %d", tt.v2.closeCalls, tt.v1.closeCalls, tt.wantV2Closed, tt.wantV1Closed)
+			}
+		})
+	}
+}
+
+func TestDelugeAddTorrentWithoutAHashIsAnErrorAndSetsNoLabel(t *testing.T) {
+	rpc := &fakeDelugeRPC{}
+	dc := &DelugeClient{client: rpc}
+
+	err := dc.AddTorrent(t.Context(), []byte("d4:infod4:name1:aee"), "a", AddOptions{Category: "ptp-archive"})
+
+	if err == nil {
+		t.Fatal("AddTorrent error = nil, want an error for a torrent that Deluge did not add")
+	}
+	if rpc.labelCalls != 0 {
+		t.Errorf("label plugin calls = %d, want 0", rpc.labelCalls)
+	}
 }
 
 func TestDelugeAddTorrentLabelFailureSaysTorrentWasAdded(t *testing.T) {

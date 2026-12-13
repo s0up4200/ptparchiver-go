@@ -729,3 +729,55 @@ containers:
 		})
 	}
 }
+
+func TestParseAcceptsADelugeClientWithTheRemovedBasicAuthKeys(t *testing.T) {
+	yml := `
+apiUser: user
+apiKey: secret
+deluge:
+  d1:
+    host: 127.0.0.1
+    port: 58846
+    basicUser: ""
+    basicPass: old-value
+containers:
+  c1:
+    size: 1T
+    client: d1
+`
+	cfg, err := Parse([]byte(yml), zerolog.Nop())
+	if err != nil {
+		t.Fatalf("Parse of a config that still holds basicUser and basicPass under deluge: %v", err)
+	}
+	if got := cfg.DelugeClients["d1"].Host; got != "127.0.0.1" {
+		t.Errorf("deluge host = %q, want 127.0.0.1", got)
+	}
+}
+
+func TestInitFileSampleOffersNoBasicAuthForDeluge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := InitFile(path); err != nil {
+		t.Fatalf("InitFile: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+
+	var sample struct {
+		Deluge map[string]map[string]any `yaml:"deluge"`
+	}
+	if err := yaml.Unmarshal(raw, &sample); err != nil {
+		t.Fatalf("yaml.Unmarshal sample: %v", err)
+	}
+	if len(sample.Deluge) == 0 {
+		t.Fatal("the sample holds no Deluge client")
+	}
+	for name, client := range sample.Deluge {
+		for _, key := range []string{"basicUser", "basicPass"} {
+			if _, ok := client[key]; ok {
+				t.Errorf("Deluge client %s of the sample holds %s, which Deluge does not use", name, key)
+			}
+		}
+	}
+}
