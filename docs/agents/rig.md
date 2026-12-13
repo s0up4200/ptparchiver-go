@@ -88,6 +88,8 @@ The images are pinned to full version tags, and Dependabot does not watch the co
 - The auth file takes `user:password:10`, where 10 is the admin level. The daemon adds a `localclient` line at start, so the file must be writable.
 - `"enabled_plugins": ["Label"]` turns the Label plugin on at start. ptparchiver sets the label in a second call after the add, so a scenario polls for the label.
 - `"auto_managed": false` keeps a new torrent out of the queue. A started torrent with no data and no peers then shows as `Downloading`.
+- Deluge adds every torrent paused and starts it after. It reports the start only once it has handled the alert for it, so a torrent that was just added started can read as `Paused`. The handle does not trust a `Paused` reading at once: it adds a started witness torrent, waits until that one no longer reads as `Paused`, removes it, and reads again. Deluge handles its alerts in order, so every earlier add has started by then.
+- The witness is in the client for a moment, so do not read a stopped torrent from the handle while ptparchiver runs.
 - The free space that Deluge reports is that of `download_location`, the 64 MiB tmpfs.
 - Deluge 1.x has no container: the only image is from 2019. The fallback from the v2 to the v1 protocol stays with the unit tests.
 - The handle opens one connection for each scenario and closes it at the end.

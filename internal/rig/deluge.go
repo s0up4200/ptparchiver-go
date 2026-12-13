@@ -2,6 +2,7 @@ package rig
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"fmt"
 	"slices"
@@ -91,16 +92,11 @@ func (c *delugeClient) Put(torrent Torrent, placement Placement) {
 
 func (c *delugeClient) Torrent(torrent Torrent) TorrentState {
 	c.t.Helper()
-	var status *delugeclient.TorrentStatus
-	WaitFor(c.t, "Deluge to load torrent "+torrent.Name, func() bool {
-		found, err := c.api.TorrentsStatus(c.t.Context(), delugeclient.StateUnspecified, []string{torrent.InfoHash})
-		if err != nil {
-			c.t.Fatalf("read torrent %s from Deluge: %v", torrent.Name, err)
-		}
-		status = found[torrent.InfoHash]
-		loading := []string{string(delugeclient.StateChecking), string(delugeclient.StateAllocating)}
-		return status == nil || !slices.Contains(loading, status.State)
-	})
+	status := c.loaded(torrent)
+	if status != nil && status.State == string(delugeclient.StatePaused) {
+		c.waitForEarlierAddsToStart()
+		status = c.loaded(torrent)
+	}
 	if status == nil {
 		return TorrentState{}
 	}
@@ -114,6 +110,46 @@ func (c *delugeClient) Torrent(torrent Torrent) TorrentState {
 		Category: label,
 		Paused:   status.State == string(delugeclient.StatePaused),
 		Complete: status.IsFinished,
+	}
+}
+
+func (c *delugeClient) loaded(torrent Torrent) *delugeclient.TorrentStatus {
+	c.t.Helper()
+	var status *delugeclient.TorrentStatus
+	WaitFor(c.t, "Deluge to load torrent "+torrent.Name, func() bool {
+		status = c.status(torrent)
+		loading := []string{string(delugeclient.StateChecking), string(delugeclient.StateAllocating)}
+		return status == nil || !slices.Contains(loading, status.State)
+	})
+	return status
+}
+
+func (c *delugeClient) status(torrent Torrent) *delugeclient.TorrentStatus {
+	c.t.Helper()
+	found, err := c.api.TorrentsStatus(c.t.Context(), delugeclient.StateUnspecified, []string{torrent.InfoHash})
+	if err != nil {
+		c.t.Fatalf("read torrent %s from Deluge: %v", torrent.Name, err)
+	}
+	return found[torrent.InfoHash]
+}
+
+func (c *delugeClient) waitForEarlierAddsToStart() {
+	c.t.Helper()
+	ctx := c.t.Context()
+	witness, err := DeclaredTorrent("rig.witness."+rand.Text(), 1<<20)
+	if err != nil {
+		c.t.Fatalf("make the witness torrent: %v", err)
+	}
+	options := &delugeclient.Options{AddPaused: new(false)}
+	if _, err := c.api.AddTorrentFile(ctx, witness.Name+".torrent", base64.StdEncoding.EncodeToString(witness.Data), options); err != nil {
+		c.t.Fatalf("put the witness torrent in Deluge: %v", err)
+	}
+	WaitFor(c.t, "Deluge to start the witness torrent", func() bool {
+		status := c.status(witness)
+		return status != nil && status.State != string(delugeclient.StatePaused)
+	})
+	if _, err := c.api.RemoveTorrents(ctx, []string{witness.InfoHash}, true); err != nil {
+		c.t.Fatalf("remove the witness torrent from Deluge: %v", err)
 	}
 }
 
