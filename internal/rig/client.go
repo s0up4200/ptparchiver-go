@@ -9,7 +9,13 @@ import (
 
 type Client interface {
 	Target() Target
+	Put(torrent Torrent, placement Placement)
 	Torrent(torrent Torrent) TorrentState
+}
+
+type Placement struct {
+	Category string
+	Stopped  bool
 }
 
 type Target struct {
@@ -47,6 +53,11 @@ func WatchDir(t testing.TB) Client {
 
 func (c *watchDirClient) Target() Target {
 	return Target{Container: "watchDir: " + QuoteYAML(c.dir)}
+}
+
+func (c *watchDirClient) Put(Torrent, Placement) {
+	c.t.Helper()
+	c.t.Fatal("a watch directory holds no torrent before a fetch")
 }
 
 func (c *watchDirClient) Torrent(torrent Torrent) TorrentState {
