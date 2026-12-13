@@ -8,11 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -43,10 +45,22 @@ var (
 
 func Main(m *testing.M) {
 	mainRunning.Store(true)
+	cleanUp := sync.OnceFunc(func() {
+		containers.remove()
+		if buildDir != "" {
+			os.RemoveAll(buildDir)
+		}
+	})
+	interrupted := make(chan os.Signal, 1)
+	signal.Notify(interrupted, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-interrupted
+		cleanUp()
+		os.Exit(1)
+	}()
+
 	code := m.Run()
-	if buildDir != "" {
-		os.RemoveAll(buildDir)
-	}
+	cleanUp()
 	os.Exit(code)
 }
 

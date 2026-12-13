@@ -10,3 +10,7 @@ build:
 		-X $(VERSION_PKG).Commit=$(COMMIT) \
 		-X $(VERSION_PKG).Date=$(DATE)" \
 		-o ptparchiver ./cmd/ptparchiver
+
+.PHONY: rig
+rig:
+	cd internal/rig && go test -tags rig -count=1 -timeout 20m

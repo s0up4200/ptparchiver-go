@@ -1,0 +1,108 @@
+package rig
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	qbt "github.com/autobrr/go-qbittorrent"
+)
+
+const (
+	QBittorrent531 = "5.3.1"
+
+	qbittorrentUser     = "admin"
+	qbittorrentPassword = "adminadmin"
+	qbittorrentPort     = 8080
+)
+
+var qbittorrentAPIs struct {
+	mu   sync.Mutex
+	open map[string]*qbittorrentAPI
+}
+
+type qbittorrentAPI struct {
+	url string
+	api *qbt.Client
+}
+
+type qbittorrentClient struct {
+	t testing.TB
+	*qbittorrentAPI
+}
+
+func QBittorrent(t testing.TB, version string) Client {
+	t.Helper()
+	service := "qbittorrent-" + version
+	client := &qbittorrentClient{t: t, qbittorrentAPI: openQBittorrent(t, service)}
+	containers.logsOnFailure(t, service)
+	t.Cleanup(func() {
+		if err := client.api.DeleteTorrentsCtx(context.Background(), []string{"all"}, true); err != nil {
+			t.Errorf("remove the torrents from %s: %v", service, err)
+		}
+	})
+	return client
+}
+
+func openQBittorrent(t testing.TB, service string) *qbittorrentAPI {
+	t.Helper()
+	qbittorrentAPIs.mu.Lock()
+	defer qbittorrentAPIs.mu.Unlock()
+	if opened, ok := qbittorrentAPIs.open[service]; ok {
+		return opened
+	}
+
+	opened := &qbittorrentAPI{url: "http://" + containers.hostAddress(t, service, qbittorrentPort).String()}
+	opened.api = qbt.NewClient(qbt.Config{Host: opened.url, Username: qbittorrentUser, Password: qbittorrentPassword})
+	WaitFor(t, "the WebUI login of "+service, func() bool {
+		return opened.api.LoginCtx(t.Context()) == nil
+	})
+	if qbittorrentAPIs.open == nil {
+		qbittorrentAPIs.open = make(map[string]*qbittorrentAPI)
+	}
+	qbittorrentAPIs.open[service] = opened
+	return opened
+}
+
+func (c *qbittorrentClient) Target() Target {
+	return Target{
+		Clients: fmt.Sprintf("qbittorrent:\n  rig:\n    url: %s\n    username: %s\n    password: %s\n",
+			c.url, qbittorrentUser, qbittorrentPassword),
+		Container: "client: rig",
+	}
+}
+
+func (c *qbittorrentClient) Torrent(torrent Torrent) TorrentState {
+	c.t.Helper()
+	var found []qbt.Torrent
+	WaitFor(c.t, "qBittorrent to load torrent "+torrent.Name, func() bool {
+		var err error
+		found, err = c.api.GetTorrentsCtx(c.t.Context(), qbt.TorrentFilterOptions{Hashes: []string{torrent.InfoHash}})
+		if err != nil {
+			c.t.Fatalf("read torrent %s from qBittorrent: %v", torrent.Name, err)
+		}
+		return len(found) == 0 || found[0].State != qbt.TorrentStateCheckingResumeData
+	})
+	if len(found) == 0 {
+		return TorrentState{}
+	}
+
+	var tags []string
+	for tag := range strings.SplitSeq(found[0].Tags, ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			tags = append(tags, tag)
+		}
+	}
+	slices.Sort(tags)
+	stopped := []qbt.TorrentState{qbt.TorrentStatePausedDl, qbt.TorrentStateStoppedDl, qbt.TorrentStatePausedUp, qbt.TorrentStateStoppedUp}
+	return TorrentState{
+		Present:  true,
+		Category: found[0].Category,
+		Tags:     tags,
+		Paused:   slices.Contains(stopped, found[0].State),
+		Complete: found[0].AmountLeft == 0,
+	}
+}
