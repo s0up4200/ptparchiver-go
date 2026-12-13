@@ -16,6 +16,7 @@ type Client interface {
 type Placement struct {
 	Category string
 	Stopped  bool
+	Complete bool
 }
 
 type Target struct {

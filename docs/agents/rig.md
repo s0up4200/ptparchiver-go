@@ -28,7 +28,7 @@ A change to any file of the module makes `go test` run the rig again: the runner
 - **Fake PTP** (`fakeptp.go`): `Script` queues answers for a Container name: `Assign`, `AssignWithScriptVersion`, `AssignWithDownload`, `PTPError`, `PTPMessage`, and `HTTPStatus`. `Requests` and `RequestsTo` return the request log. A request with no scripted answer gets an HTTP error and fails the scenario.
 - **Synthetic torrent builder** (`torrent.go`): `PayloadTorrent` and `DeclaredTorrent`. The name decides the info hash.
 
-- **Client handle** (`client.go`, `qbittorrent.go`, `deluge.go`): one `Client` interface for the watch directory and each torrent client. A scenario opens a handle with `rig.WatchDir(t)`, `rig.QBittorrent(t, version)`, or `rig.Deluge(t)`. `Target` gives the YAML that points a Container at the client, `Put` places a torrent in the client before the fetch, started or stopped, in any category, and `Torrent` reports the state of a torrent as one value: present, category, tags, paused, complete. A handle reads its client through the client library, called directly, never through `internal/client`. At the end of a scenario it removes every torrent from the client, and after a failure it prints the logs of the container.
+- **Client handle** (`client.go`, `qbittorrent.go`, `deluge.go`, `rtorrent.go`): one `Client` interface for the watch directory and each torrent client. A scenario opens a handle with `rig.WatchDir(t)`, `rig.QBittorrent(t, version)`, `rig.Deluge(t)`, or `rig.RTorrent(t)`. `rig.RTorrentThroughRuTorrent(t)` is the same rTorrent, with a `Target` that holds the ruTorrent `httprpc` URL. `Target` gives the YAML that points a Container at the client, `Put` places a torrent in the client before the fetch, started or stopped, in any category, and on rTorrent also complete, and `Torrent` reports the state of a torrent as one value: present, category, tags, paused, complete. A handle reads its client through the client library, called directly, never through `internal/client`. At the end of a scenario it removes every torrent from the client, and after a failure it prints the logs of the container.
 - **Containers** (`compose.go`, `compose.yaml`): the compose file holds every client container. The rig starts a service on first use and publishes its port on `127.0.0.1` only. No BitTorrent port is published.
 
 The answer shapes of the fake PTP come from what ptparchiver parses. They prove how the program handles these shapes, not that PTP sends them.
@@ -67,6 +67,7 @@ The images are pinned to full version tags, and Dependabot does not watch the co
 | `qbittorrent-5.3.1` | `lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492` | The newest release when the rig was built. |
 | `qbittorrent-5.1.4` | `lscr.io/linuxserver/qbittorrent:5.1.4-r3-ls453` | The last release that answers a refused add with `200` and the text `Fails.`. From 5.2.0 the answer is HTTP 409. This pin stays as long as ptparchiver supports that answer. |
 | `deluge-2.2.0` | `lscr.io/linuxserver/deluge:2.2.0-ls388` | The newest release when the rig was built. |
+| `rtorrent-0.16.28` | `crazymax/rtorrent-rutorrent:5.3.25-0.16.28` | rTorrent 0.16.28 with ruTorrent 5.3.25, the newest release when the rig was built. go-rtorrent tests itself against this image. |
 
 ## qBittorrent traps
 
@@ -92,3 +93,15 @@ The images are pinned to full version tags, and Dependabot does not watch the co
 - Deluge 1.x has no container: the only image is from 2019. The fallback from the v2 to the v1 protocol stays with the unit tests.
 - The handle opens one connection for each scenario and closes it at the end.
 - The daemon reaches the internet at its start: its log shows the public address of the machine, although DHT, LSD, UPnP, and NAT-PMP are off (issue #80).
+
+## rTorrent traps
+
+- The image serves XML-RPC on port 8000 and ruTorrent on port 8080, both without a login. The rig publishes them on `127.0.0.1` only.
+- The `.rtorrent.rc` of the image closes each incomplete torrent while the disk has less than 1000 MiB free, first 15 seconds after the start and then every minute. On the 64 MiB tmpfs a started torrent then shows `Low diskspace.` and is no longer open. The rig mounts its own `.rtorrent.rc` in its place, which holds no such schedule and turns DHT and PeX off.
+- Port 8000 answers 502 to a request without `Content-Type: text/xml`. go-rtorrent sets it, and `curl --data` does not.
+- ruTorrent passes a call through `plugins/httprpc/action.php` to rTorrent as untrusted, and rTorrent refuses some calls on such a connection, `system.hostname` among them. ptparchiver checks the connection with that call (issue #77).
+- `d.state` is 1 for a started torrent and 0 for a stopped one. A started torrent without data stays open and active, and its message is a tracker error, because the tracker host does not resolve.
+- rTorrent reports the info hash in upper case.
+- For a complete torrent, the handle writes the payload into `/downloads/temp`, the default directory, as the user `rtorrent`, and then adds the torrent started. rTorrent checks the hash at the start. It does not check a stopped torrent, so a stopped torrent is never complete.
+- `d.erase` removes the torrent and leaves its data. The handle removes the payload that it wrote.
+- ptparchiver reads no free space from rTorrent, so the free-space scenarios do not run on it.

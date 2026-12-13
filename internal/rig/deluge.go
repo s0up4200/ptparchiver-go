@@ -66,6 +66,9 @@ func (c *delugeClient) Target() Target {
 
 func (c *delugeClient) Put(torrent Torrent, placement Placement) {
 	c.t.Helper()
+	if placement.Complete {
+		c.t.Fatalf("the Deluge handle cannot hold torrent %s complete", torrent.Name)
+	}
 	ctx := c.t.Context()
 	options := &delugeclient.Options{AddPaused: new(placement.Stopped)}
 	if _, err := c.api.AddTorrentFile(ctx, torrent.Name+".torrent", base64.StdEncoding.EncodeToString(torrent.Data), options); err != nil {

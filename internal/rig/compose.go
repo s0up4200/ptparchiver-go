@@ -73,6 +73,21 @@ func (p *composeProject) hostAddress(t testing.TB, service string, port int) net
 	return address
 }
 
+func (p *composeProject) exec(t testing.TB, service, user string, stdin []byte, command ...string) {
+	t.Helper()
+	p.start(t, service)
+	id, err := p.run("ps", "--quiet", service)
+	if err != nil || len(bytes.Fields(id)) != 1 {
+		t.Fatalf("find rig container %s: %v\n%s", service, err, id)
+	}
+	args := append([]string{"exec", "--interactive", "--user", user, string(bytes.TrimSpace(id))}, command...)
+	cmd := exec.Command("docker", args...)
+	cmd.Stdin = bytes.NewReader(stdin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run %s in rig container %s: %v\n%s", command[0], service, err, out)
+	}
+}
+
 func (p *composeProject) logsOnFailure(t testing.TB, service string) {
 	t.Helper()
 	since := time.Now()
