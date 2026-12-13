@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ type fakeQBit struct {
 	freeSpace int64
 	addStatus int
 	addJSON   string
+	addText   string
 }
 
 func newFakeQBit(t *testing.T, f *fakeQBit) *QBitClient {
@@ -55,7 +57,7 @@ func newFakeQBit(t *testing.T, f *fakeQBit) *QBitClient {
 				return
 			}
 			w.Header().Set("Content-Type", "text/plain; charset=UTF-8")
-			_, _ = w.Write([]byte("Ok."))
+			_, _ = w.Write([]byte(cmp.Or(f.addText, "Ok.")))
 		default:
 			http.NotFound(w, r)
 		}
@@ -141,6 +143,11 @@ func TestQBitAddTorrentReportsFailures(t *testing.T) {
 			name:    "json response with failures",
 			fake:    &fakeQBit{addJSON: `{"success_count":0,"pending_count":0,"failure_count":1,"added_torrent_ids":[]}`},
 			wantErr: "failed to add 1 torrent",
+		},
+		{
+			name:    "plain-text Fails. from qBittorrent before 5.2",
+			fake:    &fakeQBit{addText: "Fails."},
+			wantErr: "Fails.",
 		},
 		{
 			name:    "unsupported media type",
