@@ -24,6 +24,13 @@ Default six-role triage vocabulary (`needs-triage`, `needs-info`, `ready-for-age
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
 
+## Rig
+
+The rig in `internal/rig` runs the built `ptparchiver` against a fake PTP and checks what it did. `go test ./...` runs its scenarios that need no container. See `docs/agents/rig.md`.
+
+- The rig reaches loopback addresses only. Start ptparchiver in a test only through the rig runner, which refuses a config that names any other host.
+- A change to what ptparchiver sends to PTP or to a Torrent Client, or to how it reads their answers, comes with a scenario that fails without the change.
+
 ## Check
 
 Run `go vet ./...` and `go test -race ./...` before you commit. The test job in `.github/workflows/release.yml` gates the release and Docker builds.
