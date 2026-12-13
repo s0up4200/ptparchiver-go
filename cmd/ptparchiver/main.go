@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -22,7 +24,13 @@ func init() {
 func main() {
 	version.Initialize()
 
-	if err := rootCmd.Execute(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+
+	if err := rootCmd.ExecuteContext(ctx); err != nil {
 		os.Exit(1)
 	}
 }
@@ -32,8 +40,9 @@ var (
 	debug   bool
 
 	rootCmd = &cobra.Command{
-		Use:   "ptparchiver",
-		Short: "PTP Archiver downloads and manages torrents from PTP",
+		Use:          "ptparchiver",
+		Short:        "PTP Archiver downloads and manages torrents from PTP",
+		SilenceUsage: true,
 		CompletionOptions: cobra.CompletionOptions{
 			DisableDefaultCmd: true,
 		},
@@ -155,12 +164,6 @@ func commandContext(cmd *cobra.Command) context.Context {
 	return context.Background()
 }
 
-func closeArchiver(client *archiver.Client) {
-	if err := client.Close(); err != nil {
-		log.Warn().Err(err).Msg("failed to close torrent clients")
-	}
-}
-
 func runFetch(cmd *cobra.Command, args []string) error {
 	configPath, err := findConfig()
 	if err != nil {
@@ -173,12 +176,11 @@ func runFetch(cmd *cobra.Command, args []string) error {
 	}
 
 	ctx := commandContext(cmd)
-	client, err := archiver.NewClient(ctx, cfg, version.Version)
+	client, err := archiver.NewClient(cfg, version.Version)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to create client")
 		return fmt.Errorf("failed to create client: %w", err)
 	}
-	defer closeArchiver(client)
 
 	if len(args) == 0 {
 		return client.FetchAll(ctx)
@@ -231,50 +233,12 @@ func runService(cmd *cobra.Command, args []string) error {
 		Str("schedule", fmt.Sprintf("every %d minutes", serviceInterval)).
 		Msg("starting archiver service")
 
-	ctx := commandContext(cmd)
-	client, err := archiver.NewClient(ctx, cfg, version.Version)
+	client, err := archiver.NewClient(cfg, version.Version)
 	if err != nil {
 		return fmt.Errorf("failed to create client: %w", err)
 	}
-	defer closeArchiver(client)
 
-	ticker := time.NewTicker(intervalDuration)
-	defer ticker.Stop()
-
-	nextRun := time.Now().Add(intervalDuration)
-
-	if err := client.FetchAll(ctx); err != nil {
-		log.Error().Err(err).Msg("failed to fetch torrents")
-	}
-	log.Info().
-		Time("nextRun", nextRun).
-		Msgf("scheduling next fetch in %s", formatDuration(time.Until(nextRun)))
-
-	for range ticker.C {
-		log.Info().Msg("performing scheduled fetch")
-		if err := client.FetchAll(ctx); err != nil {
-			log.Error().Err(err).Msg("failed to fetch torrents")
-		}
-		nextRun = time.Now().Add(intervalDuration)
-		log.Info().
-			Time("nextRun", nextRun).
-			Msgf("scheduling next fetch in %s", formatDuration(time.Until(nextRun)))
-	}
-	return nil
-}
-
-// formatDuration converts a duration to a human-readable string
-func formatDuration(d time.Duration) string {
-	hours := int(d.Hours())
-	minutes := int(d.Minutes()) % 60
-
-	if hours > 0 {
-		if minutes > 0 {
-			return fmt.Sprintf("%d hours %d minutes", hours, minutes)
-		}
-		return fmt.Sprintf("%d hours", hours)
-	}
-	return fmt.Sprintf("%d minutes", minutes)
+	return client.Run(commandContext(cmd), intervalDuration)
 }
 
 func runVersion(cmd *cobra.Command, args []string) error {

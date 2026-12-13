@@ -97,6 +97,18 @@ func (s *Service) Stop() Result {
 	return s.process.result()
 }
 
+func (s *Service) Terminate(t testing.TB) {
+	t.Helper()
+	if err := s.process.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Errorf("send SIGTERM to ptparchiver run: %v", err)
+	}
+}
+
+func (s *Service) Wait(t testing.TB) Result {
+	t.Helper()
+	return s.process.wait(t)
+}
+
 func KnownBug(t testing.TB, issue int) {
 	t.Helper()
 	if os.Getenv(KnownBugsEnv) != "1" {
