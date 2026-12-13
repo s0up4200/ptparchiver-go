@@ -146,7 +146,7 @@ func assertRefused(t *testing.T, client rig.Client, torrent rig.Torrent, result 
 }
 
 func TestFetchOfATorrentTheClientAlreadyHasIsAnError(t *testing.T) {
-	for _, tt := range qbittorrentClients() {
+	for _, tt := range append(qbittorrentClients(), delugeCase) {
 		t.Run(tt.name, func(t *testing.T) {
 			client := tt.open(t)
 			torrent := declaredTorrent(t, mebibyte)
