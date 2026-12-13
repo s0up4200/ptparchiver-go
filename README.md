@@ -195,6 +195,7 @@ For qBittorrent and Deluge containers:
 - Checks available space in the client's download directory before asking PTP for a torrent
 - Skips the fetch if the client reports no free space, and reports an error if the client cannot report it
 - Requires enough free space for the torrent size plus a 10% buffer
+- Counts the space that unfinished torrents in the client still need as used, so a fetch cannot take space that an earlier download is about to fill
 - PTP assigns a torrent to the container as soon as it is fetched. If the torrent does not fit, or the client fails to add it, ptparchiver logs the PTP torrent ID and reports an error, so you can find it on PTP
 
 For rTorrent and watchDir containers:
