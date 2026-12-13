@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	BinaryEnv = "PTPARCHIVER_BIN"
+	BinaryEnv    = "PTPARCHIVER_BIN"
+	KnownBugsEnv = "RIG_KNOWN_BUGS"
 
 	closedProxy  = "http://127.0.0.1:1"
 	fetchTimeout = 2 * time.Minute
@@ -94,6 +95,13 @@ func (s *Service) Exited(within time.Duration) bool {
 func (s *Service) Stop() Result {
 	s.process.kill()
 	return s.process.result()
+}
+
+func KnownBug(t testing.TB, issue int) {
+	t.Helper()
+	if os.Getenv(KnownBugsEnv) != "1" {
+		t.Skipf("issue #%d is open, and this scenario fails until it is fixed: %s=1 runs it", issue, KnownBugsEnv)
+	}
 }
 
 func WaitFor(t testing.TB, what string, cond func() bool) {

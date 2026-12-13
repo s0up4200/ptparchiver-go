@@ -9,9 +9,19 @@ import (
 )
 
 func qbittorrentClients() []clientCase {
-	return []clientCase{
-		{name: "qBittorrent " + rig.QBittorrent531, open: func(t testing.TB) rig.Client { return rig.QBittorrent(t, rig.QBittorrent531) }},
-	}
+	return []clientCase{qbittorrentCase(rig.QBittorrent531), qbittorrentCase(rig.QBittorrent514)}
+}
+
+func qbittorrentCase(version string) clientCase {
+	return clientCase{name: "qBittorrent " + version, open: func(t testing.TB) rig.Client { return rig.QBittorrent(t, version) }}
+}
+
+func stalledClients() []clientCase {
+	return qbittorrentClients()
+}
+
+func freeSpaceClients() []clientCase {
+	return qbittorrentClients()
 }
 
 func containerClients() []clientCase {

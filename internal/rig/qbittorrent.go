@@ -13,6 +13,7 @@ import (
 
 const (
 	QBittorrent531 = "5.3.1"
+	QBittorrent514 = "5.1.4"
 
 	qbittorrentUser     = "admin"
 	qbittorrentPassword = "adminadmin"
@@ -73,6 +74,25 @@ func (c *qbittorrentClient) Target() Target {
 			c.url, qbittorrentUser, qbittorrentPassword),
 		Container: "client: rig",
 	}
+}
+
+func (c *qbittorrentClient) Put(torrent Torrent, placement Placement) {
+	c.t.Helper()
+	options := &qbt.TorrentAddOptions{Paused: placement.Stopped, Category: placement.Category}
+	if _, err := c.api.AddTorrentFromMemoryCtx(c.t.Context(), torrent.Data, options.Prepare()); err != nil {
+		c.t.Fatalf("put torrent %s in qBittorrent: %v", torrent.Name, err)
+	}
+	settled := qbt.TorrentStateStalledDl
+	if placement.Stopped {
+		settled = qbt.TorrentStateStoppedDl
+	}
+	WaitFor(c.t, fmt.Sprintf("torrent %s as %s in qBittorrent", torrent.Name, settled), func() bool {
+		found, err := c.api.GetTorrentsCtx(c.t.Context(), qbt.TorrentFilterOptions{Hashes: []string{torrent.InfoHash}})
+		if err != nil {
+			c.t.Fatalf("read torrent %s from qBittorrent: %v", torrent.Name, err)
+		}
+		return len(found) == 1 && found[0].State == settled
+	})
 }
 
 func (c *qbittorrentClient) Torrent(torrent Torrent) TorrentState {

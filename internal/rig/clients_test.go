@@ -33,12 +33,17 @@ func clientConfig(t *testing.T, ptp *rig.FakePTP, client rig.Client, settings ..
 
 func declaredTorrent(t *testing.T, size int64) rig.Torrent {
 	t.Helper()
+	return declaredTorrentCalled(t, "fetched", size)
+}
+
+func declaredTorrentCalled(t *testing.T, label string, size int64) rig.Torrent {
+	t.Helper()
 	name := strings.Map(func(r rune) rune {
 		if r == '/' || r == ' ' || r == '_' {
 			return '.'
 		}
 		return r
-	}, t.Name())
+	}, t.Name()+"."+label)
 	torrent, err := rig.DeclaredTorrent(name, size)
 	if err != nil {
 		t.Fatalf("DeclaredTorrent: %v", err)

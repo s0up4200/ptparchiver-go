@@ -28,7 +28,7 @@ A change to any file of the module makes `go test` run the rig again: the runner
 - **Fake PTP** (`fakeptp.go`): `Script` queues answers for a Container name: `Assign`, `AssignWithScriptVersion`, `AssignWithDownload`, `PTPError`, `PTPMessage`, and `HTTPStatus`. `Requests` and `RequestsTo` return the request log. A request with no scripted answer gets an HTTP error and fails the scenario.
 - **Synthetic torrent builder** (`torrent.go`): `PayloadTorrent` and `DeclaredTorrent`. The name decides the info hash.
 
-- **Client handle** (`client.go`, `qbittorrent.go`): one `Client` interface for the watch directory and each torrent client. A scenario opens a handle with `rig.WatchDir(t)` or `rig.QBittorrent(t, version)`. `Target` gives the YAML that points a Container at the client, and `Torrent` reports the state of a torrent as one value: present, category, tags, paused, complete. A handle reads its client through the client library, called directly, never through `internal/client`. At the end of a scenario it removes every torrent from the client, and after a failure it prints the logs of the container.
+- **Client handle** (`client.go`, `qbittorrent.go`): one `Client` interface for the watch directory and each torrent client. A scenario opens a handle with `rig.WatchDir(t)` or `rig.QBittorrent(t, version)`. `Target` gives the YAML that points a Container at the client, `Put` places a torrent in the client before the fetch, started or stopped, in any category, and `Torrent` reports the state of a torrent as one value: present, category, tags, paused, complete. A handle reads its client through the client library, called directly, never through `internal/client`. At the end of a scenario it removes every torrent from the client, and after a failure it prints the logs of the container.
 - **Containers** (`compose.go`, `compose.yaml`): the compose file holds every client container. The rig starts a service on first use and publishes its port on `127.0.0.1` only. No BitTorrent port is published.
 
 The answer shapes of the fake PTP come from what ptparchiver parses. They prove how the program handles these shapes, not that PTP sends them.
@@ -46,6 +46,10 @@ A config key that can hold a host must be added to the guard before a scenario c
 
 A scenario that needs a container goes in a file with `//go:build rig`. A handle refuses to start a container without that tag, so `go test ./...` never starts one. Container scenarios share one container for each client and run one after the other, so they do not call `t.Parallel`. A torrent takes its name from the scenario (`declaredTorrent`), so two scenarios never add the same info hash. Poll for the state that the scenario expects (`waitForState`): a client can answer an add before it has the torrent, and it sets some fields a moment later.
 
+## Known-bug scenarios
+
+A scenario that shows an open bug stays in the suite. Its name starts with `TestKnownBug` and the number of the issue, and its first line is `rig.KnownBug(t, <issue>)`, which skips it. `RIG_KNOWN_BUGS=1 make rig` runs these scenarios too, and each one fails until its bug is fixed. The fix removes the `rig.KnownBug` line and the `KnownBug<issue>` part of the name, and the scenario then proves the fix.
+
 ## Add a client
 
 1. Add the service to `compose.yaml`: an image pinned to a full version tag, the port on `"127.0.0.1::<port>"`, the download directory as a 64 MiB tmpfs, and the settings as an inline `configs` entry. Mount nothing from the host, so nothing is written into the checkout and no file of another user is left behind.
@@ -61,6 +65,7 @@ The images are pinned to full version tags, and Dependabot does not watch the co
 | Service | Image | Why this version |
 |---|---|---|
 | `qbittorrent-5.3.1` | `lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492` | The newest release when the rig was built. |
+| `qbittorrent-5.1.4` | `lscr.io/linuxserver/qbittorrent:5.1.4-r3-ls453` | The last release that answers a refused add with `200` and the text `Fails.`. From 5.2.0 the answer is HTTP 409. This pin stays as long as ptparchiver supports that answer. |
 
 ## qBittorrent traps
 
@@ -69,5 +74,8 @@ The images are pinned to full version tags, and Dependabot does not watch the co
 - `WebUI\Password_PBKDF2` holds the hash of the password `adminadmin`. With a hash in the file, qBittorrent prints no temporary password.
 - From 5.2 an add can be answered as pending, before the client has the torrent. Poll for the torrent after a fetch.
 - A torrent with no data, no peers, and a dead tracker shows as `stalledDL` when queueing is off. For up to a second after the add, a started and a stopped torrent both show as `checkingResumeData`. The handle waits until that state is over, so a state it returns is settled.
+- `Put` returns when a started torrent shows as `stalledDL` and a stopped one as `stoppedDL`, so the fetch that follows sees the state that the scenario asked for.
+- Both qBittorrent services share one setup in the compose file (`x-qbittorrent`). Every qBittorrent scenario runs on both versions.
+- The download directory holds 64 MiB. A torrent that was added and not downloaded uses none of it, so the free space stays at 64 MiB until data arrives.
 - The config file is copied into the container with mode 0644. The default mode is read-only, and qBittorrent writes its settings to this file.
 - `Connection\ResolvePeerCountries=false` stops the download of the GeoIP database at start.
