@@ -274,6 +274,7 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 func (c *Client) FetchAll(ctx context.Context) error {
 	containers := slices.Sorted(maps.Keys(c.cfg.Containers))
 	if len(containers) == 0 {
+		c.log.Error().Msg("no containers to fetch for")
 		return errors.New("no containers to fetch for")
 	}
 	c.log.Debug().

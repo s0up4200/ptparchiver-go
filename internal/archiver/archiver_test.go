@@ -264,7 +264,11 @@ func TestFetchAllIsNoErrorWhenAContainerIsSkipped(t *testing.T) {
 	}
 }
 
-func TestFetchAllWithoutContainersIsAnError(t *testing.T) {
+func TestFetchAllWithoutContainersIsAnErrorThatItLogs(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = previous })
 	c, err := NewClient(testConfig(nil), "dev", WithClientOpener(&fakeOpener{}), WithPTPSource(newFakePTP(1024)), WithClock(&fakeClock{}))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
@@ -272,6 +276,9 @@ func TestFetchAllWithoutContainersIsAnError(t *testing.T) {
 
 	if err := c.FetchAll(t.Context()); err == nil {
 		t.Error("FetchAll error = nil, want an error for a config without containers")
+	}
+	if !strings.Contains(logs.String(), `"level":"error"`) {
+		t.Errorf("log = %q, want a line at the error level", logs.String())
 	}
 }
 
