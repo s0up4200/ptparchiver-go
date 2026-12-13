@@ -58,14 +58,14 @@ type guardedDeluge struct {
 }
 
 type guardedContainer struct {
-	Size        any `yaml:"size"`
-	MaxStalled  any `yaml:"maxStalled"`
-	Category    any `yaml:"category"`
-	Tags        any `yaml:"tags"`
-	Client      any `yaml:"client"`
-	WatchDir    any `yaml:"watchDir"`
-	StartPaused any `yaml:"startPaused"`
-	AddPaused   any `yaml:"addPaused"`
+	Size        any    `yaml:"size"`
+	MaxStalled  any    `yaml:"maxStalled"`
+	Category    any    `yaml:"category"`
+	Tags        any    `yaml:"tags"`
+	Client      any    `yaml:"client"`
+	WatchDir    string `yaml:"watchDir"`
+	StartPaused any    `yaml:"startPaused"`
+	AddPaused   any    `yaml:"addPaused"`
 }
 
 func CheckConfig(text string) (Config, error) {
@@ -101,11 +101,25 @@ func CheckConfig(text string) (Config, error) {
 			errs = append(errs, fmt.Errorf("deluge %q host: %q is not a loopback IP literal", name, cfg.Deluge[name].Host))
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.Containers)) {
+		if isNetworkPath(cfg.Containers[name].WatchDir) {
+			errs = append(errs, fmt.Errorf("container %q watchDir: %q names a network host", name, cfg.Containers[name].WatchDir))
+		}
+	}
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, fmt.Errorf("rig refuses config: %w", err)
 	}
 
 	return Config{yaml: bytes.Clone([]byte(text))}, nil
+}
+
+func QuoteYAML(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+func isNetworkPath(path string) bool {
+	path = strings.TrimSpace(path)
+	return len(path) >= 2 && strings.ContainsRune(`\/`, rune(path[0])) && strings.ContainsRune(`\/`, rune(path[1]))
 }
 
 func checkLoopbackURL(raw string, schemes ...string) error {

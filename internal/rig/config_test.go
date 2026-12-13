@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/s0up4200/ptparchiver-go/internal/rig"
 )
 
@@ -70,6 +72,8 @@ func TestCheckConfigRefusals(t *testing.T) {
 		{"localhost as Deluge host", "host: 127.0.0.1", "host: localhost", "deluge"},
 		{"other API user", "apiUser: rig-user", "apiUser: someone", "apiUser"},
 		{"other API key", "apiKey: rig-key", "apiKey: secret", "apiKey"},
+		{"watch directory on a network host", "watchDir: /tmp/watch", `watchDir: '\\192.0.2.10\share\watch'`, "watchDir"},
+		{"watch directory on a network host with slashes", "watchDir: /tmp/watch", "watchDir: //192.0.2.10/share/watch", "watchDir"},
 		{"unknown top-level key", "fetchSleep: 0", "fetchSleep: 0\nproxyUrl: http://192.0.2.10", "proxyUrl"},
 		{"unknown client field", "port: 58846", "port: 58846\n    fallbackHost: 192.0.2.10", "fallbackHost"},
 		{"unknown container field", "size: 5T\n    maxStalled", "size: 5T\n    mirror: http://192.0.2.10\n    maxStalled", "mirror"},
@@ -87,5 +91,25 @@ func TestCheckConfigRefusals(t *testing.T) {
 				t.Errorf("error %q does not name %q", err, tt.mention)
 			}
 		})
+	}
+}
+
+func TestQuoteYAMLKeepsAPathWithAnApostrophe(t *testing.T) {
+	path := `C:\Users\O'Brien\Temp\watch`
+	text := strings.Replace(acceptedConfig, "watchDir: /tmp/watch", "watchDir: "+rig.QuoteYAML(path), 1)
+	if _, err := rig.CheckConfig(text); err != nil {
+		t.Fatalf("CheckConfig: %v", err)
+	}
+
+	var decoded struct {
+		Containers map[string]struct {
+			WatchDir string `yaml:"watchDir"`
+		} `yaml:"containers"`
+	}
+	if err := yaml.Unmarshal([]byte(text), &decoded); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if got := decoded.Containers["watched"].WatchDir; got != path {
+		t.Errorf("watchDir = %q, want %q", got, path)
 	}
 }

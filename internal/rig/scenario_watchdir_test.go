@@ -26,7 +26,7 @@ func watchConfig(t *testing.T, ptp *rig.FakePTP, names ...string) (rig.Config, [
 	for _, name := range names {
 		container := watchContainer{name: name, dir: t.TempDir()}
 		containers = append(containers, container)
-		fmt.Fprintf(&yaml, "  %s:\n    size: 5T\n    maxStalled: 3\n    watchDir: '%s'\n", name, container.dir)
+		fmt.Fprintf(&yaml, "  %s:\n    size: 5T\n    maxStalled: 3\n    watchDir: %s\n", name, rig.QuoteYAML(container.dir))
 	}
 	cfg, err := rig.CheckConfig(yaml.String())
 	if err != nil {

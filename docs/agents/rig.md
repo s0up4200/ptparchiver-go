@@ -20,7 +20,7 @@ A change to any file of the module makes `go test` run the rig again: the runner
 ## Parts
 
 - **Runner** (`runner.go`): the only code that starts ptparchiver. `Fetch`, `FetchAll`, and `StartRun` are its three actions. It takes no free arguments, so it cannot run `version` or `init`. The child gets an empty home, config, and working directory, always `--config`, and proxy variables that point at a closed loopback port. `WaitFor` polls with a deadline.
-- **Guard** (`config.go`): `CheckConfig` returns the only value that the runner accepts. It refuses a config unless `baseUrl`, each qBittorrent and rTorrent `url`, and each Deluge `host` hold a loopback IP literal, `apiUser` and `apiKey` are `rig.APIUser` and `rig.APIKey`, and every key is one that the guard knows. A host name, `localhost` included, is refused. A config without `baseUrl` reaches the real PTP, so a missing `baseUrl` is refused.
+- **Guard** (`config.go`): `CheckConfig` returns the only value that the runner accepts. It refuses a config unless `baseUrl`, each qBittorrent and rTorrent `url`, and each Deluge `host` hold a loopback IP literal, `apiUser` and `apiKey` are `rig.APIUser` and `rig.APIKey`, no `watchDir` is a network path, and every key is one that the guard knows. A host name, `localhost` included, is refused. A config without `baseUrl` reaches the real PTP, so a missing `baseUrl` is refused.
 - **Fake PTP** (`fakeptp.go`): `Script` queues answers for a Container name: `Assign`, `AssignWithScriptVersion`, `AssignWithDownload`, `PTPError`, `PTPMessage`, and `HTTPStatus`. `Requests` and `RequestsTo` return the request log. A request with no scripted answer gets an HTTP error and fails the scenario.
 - **Synthetic torrent builder** (`torrent.go`): `PayloadTorrent` and `DeclaredTorrent`. The name decides the info hash.
 
@@ -29,7 +29,7 @@ The answer shapes of the fake PTP come from what ptparchiver parses. They prove 
 ## Add a scenario
 
 1. Write the test in a `_test.go` file of the package `rig_test`. It can then reach the binary only through the runner.
-2. Script the fake PTP, write the config as the YAML that a user writes, and pass it through `rig.CheckConfig`.
+2. Script the fake PTP, write the config as the YAML that a user writes, and pass it through `rig.CheckConfig`. Put a path into the YAML with `rig.QuoteYAML`.
 3. Start ptparchiver with one of the three actions. Use `rig.Fetch` with a Container name wherever the scenario checks an exit code.
 4. Assert on effects: the request log of the fake PTP, the exit code, the files. Assert on output only for a torrent ID or a torrent name, as a substring, because the output can hold colour codes. Never assert on the wording of a message.
 5. Never sleep for a fixed time. Poll with `rig.WaitFor`.
