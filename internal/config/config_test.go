@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,11 +41,11 @@ func TestParseAppliesDefaultsAndTrimsBaseURL(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
 		}
-		if cfg.BaseURL != DefaultBaseURL {
-			t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, DefaultBaseURL)
+		if got := cfg.BaseURL.String(); got != DefaultBaseURL {
+			t.Errorf("BaseURL = %q, want %q", got, DefaultBaseURL)
 		}
-		if cfg.FetchSleep != MinFetchSleep {
-			t.Errorf("FetchSleep = %d, want %d", cfg.FetchSleep, MinFetchSleep)
+		if cfg.FetchSleep != MinFetchSleep*time.Second {
+			t.Errorf("FetchSleep = %v, want %v", cfg.FetchSleep, MinFetchSleep*time.Second)
 		}
 		if cfg.Interval != DefaultInterval {
 			t.Errorf("Interval = %d, want %d", cfg.Interval, DefaultInterval)
@@ -53,16 +55,37 @@ func TestParseAppliesDefaultsAndTrimsBaseURL(t *testing.T) {
 		}
 	})
 
-	t.Run("trims trailing slashes from baseUrl", func(t *testing.T) {
-		yml := validConfigYAML() + "baseUrl: https://example.test/ptp///\n"
-		cfg, err := Parse([]byte(yml), zerolog.Nop())
-		if err != nil {
-			t.Fatalf("Parse: %v", err)
-		}
-		if cfg.BaseURL != "https://example.test/ptp" {
-			t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, "https://example.test/ptp")
-		}
-	})
+	for _, tt := range []struct {
+		name    string
+		baseURL string
+		want    string
+	}{
+		{name: "trims trailing slashes from baseUrl", baseURL: "https://example.test/ptp///", want: "https://example.test/ptp"},
+		{name: "drops the query and the fragment of baseUrl", baseURL: "'https://example.test/ptp?key=1#top'", want: "https://example.test/ptp"},
+		{name: "accepts an http baseUrl with a port", baseURL: "http://127.0.0.1:8080", want: "http://127.0.0.1:8080"},
+		{name: "accepts a scheme in upper case", baseURL: "HTTPS://example.test", want: "https://example.test"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			yml := validConfigYAML() + "baseUrl: " + tt.baseURL + "\n"
+			cfg, err := Parse([]byte(yml), zerolog.Nop())
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := cfg.BaseURL.String(); got != tt.want {
+				t.Errorf("BaseURL = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	for _, baseURL := range []string{"ftp://example.test", "example.test", "https://", "'http://exa mple.test'", "'https://example.test/%zz'"} {
+		t.Run("rejects the baseUrl "+baseURL, func(t *testing.T) {
+			yml := validConfigYAML() + "baseUrl: " + baseURL + "\n"
+			_, err := Parse([]byte(yml), zerolog.Nop())
+			if err == nil || !strings.Contains(err.Error(), "baseUrl") {
+				t.Fatalf("Parse error = %v, want one that names baseUrl", err)
+			}
+		})
+	}
 
 	t.Run("rejects slash-only baseUrl", func(t *testing.T) {
 		yml := validConfigYAML() + "baseUrl: ///\n"
@@ -81,8 +104,8 @@ func TestParseFetchSleepClampingAndValidation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Parse: %v", err)
 			}
-			if cfg.FetchSleep != MinFetchSleep {
-				t.Errorf("FetchSleep = %d, want %d", cfg.FetchSleep, MinFetchSleep)
+			if cfg.FetchSleep != MinFetchSleep*time.Second {
+				t.Errorf("FetchSleep = %v, want %v", cfg.FetchSleep, MinFetchSleep*time.Second)
 			}
 			if !strings.Contains(logs.String(), `"level":"warn"`) {
 				t.Errorf("expected warning log, got: %s", logs.String())
@@ -97,8 +120,8 @@ func TestParseFetchSleepClampingAndValidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
 		}
-		if cfg.FetchSleep != 12 {
-			t.Errorf("FetchSleep = %d, want 12", cfg.FetchSleep)
+		if cfg.FetchSleep != 12*time.Second {
+			t.Errorf("FetchSleep = %v, want 12s", cfg.FetchSleep)
 		}
 		if logs.Len() != 0 {
 			t.Errorf("unexpected warning: %s", logs.String())
@@ -372,8 +395,8 @@ containers:
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if cfg.Containers["both"].WatchDir != "/tmp/watch" {
-		t.Errorf("WatchDir = %q, want /tmp/watch", cfg.Containers["both"].WatchDir)
+	if got, want := cfg.Containers["both"].Target, (WatchDirTarget{Path: "/tmp/watch"}); got != want {
+		t.Errorf("Target = %#v, want %#v", got, want)
 	}
 	gotLogs := logs.String()
 	if !strings.Contains(gotLogs, `"level":"warn"`) || !strings.Contains(gotLogs, "watchDir") {
@@ -505,8 +528,8 @@ func TestLoadFromFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.BaseURL != DefaultBaseURL {
-		t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, DefaultBaseURL)
+	if got := cfg.BaseURL.String(); got != DefaultBaseURL {
+		t.Errorf("BaseURL = %q, want %q", got, DefaultBaseURL)
 	}
 
 	if _, err := Load(filepath.Join(t.TempDir(), "missing.yaml"), zerolog.Nop()); err == nil {
@@ -548,22 +571,29 @@ func TestInitFilePermissionsAndParseableSample(t *testing.T) {
 		t.Fatalf("ReadFile: %v", err)
 	}
 
-	var sample Config
-	if err := yaml.Unmarshal(raw, &sample); err != nil {
-		t.Fatalf("yaml.Unmarshal sample: %v", err)
-	}
-	if got := sample.Containers["rtorrent-container"].Client; got != "rtorrent-remote" {
-		t.Errorf("rtorrent-container client = %q, want rtorrent-remote", got)
-	}
-
 	withCreds := strings.Replace(string(raw), `apiKey: ""`, `apiKey: test-key`, 1)
 	withCreds = strings.Replace(withCreds, `apiUser: ""`, `apiUser: test-user`, 1)
 	var logs bytes.Buffer
-	if _, err := Parse([]byte(withCreds), zerolog.New(&logs)); err != nil {
+	sample, err := Parse([]byte(withCreds), zerolog.New(&logs))
+	if err != nil {
 		t.Fatalf("Parse sample with credentials: %v", err)
 	}
 	if logs.Len() != 0 {
 		t.Errorf("unexpected warnings for sample config: %s", logs.String())
+	}
+	wantTargets := map[string]Target{
+		"qbit-container":     QBittorrentTarget{Name: "qbit-local", URL: "http://localhost:8080", Username: "admin", Password: "adminadmin"},
+		"rtorrent-container": RTorrentTarget{Name: "rtorrent-remote", URL: "http://mydomain.com/rutorrent/plugins/httprpc/action.php"},
+		"deluge-container":   DelugeTarget{Name: "deluge-local", Host: "localhost", Port: 58846, Username: "admin", Password: "adminadmin"},
+		"watch-container":    WatchDirTarget{Path: "/path/to/watch/directory"},
+	}
+	if len(sample.Containers) != len(wantTargets) {
+		t.Errorf("the sample holds %d containers, want %d", len(sample.Containers), len(wantTargets))
+	}
+	for name, want := range wantTargets {
+		if got := sample.Containers[name].Target; got != want {
+			t.Errorf("target of %s = %#v, want %#v", name, got, want)
+		}
 	}
 }
 
@@ -631,8 +661,8 @@ func TestInitFileRefusesOverwriteAndIsExclusiveUnderConcurrency(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ReadFile: %v", err)
 		}
-		var cfg Config
-		if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		var doc map[string]any
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
 			t.Fatalf("resulting file is not valid YAML: %v", err)
 		}
 	})
@@ -660,29 +690,162 @@ func TestParsePreservesExplicitIntervalForFlagOverride(t *testing.T) {
 	}
 }
 
-func TestEffectiveClientPreservesRawNameWhenNonBlank(t *testing.T) {
+func TestParseResolvesEachContainerToOneTarget(t *testing.T) {
 	yml := `
 apiUser: user
 apiKey: secret
 qbittorrent:
-  " box ":
+  qbit-local:
     url: http://127.0.0.1:8080
+    username: admin
+    password: secret
+    basicUser: proxy
+    basicPass: proxy-secret
+  " box ":
+    url: http://127.0.0.1:8081
+rtorrent:
+  rt-local:
+    url: http://127.0.0.1:8000/RPC2
+    basicUser: rt-user
+    basicPass: rt-secret
+deluge:
+  deluge-local:
+    host: 127.0.0.1
+    port: 58846
+    username: daemon
+    password: daemon-secret
+  unused:
+    host: 127.0.0.2
+    port: 1
 containers:
+  films:
+    size: 5T
+    maxStalled: 4
+    category: ptp
+    client: qbit-local
   padded:
     size: 1T
     client: " box "
+  shows:
+    size: 2T
+    client: rt-local
+  music:
+    size: 3T
+    client: deluge-local
+  dropbox:
+    size: 4T
+    watchDir: /tmp/watch
+  both:
+    size: 1T
+    client: rt-local
+    watchDir: /tmp/both
 `
 	cfg, err := Parse([]byte(yml), zerolog.Nop())
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if got := cfg.Containers["padded"].EffectiveClient(); got != " box " {
-		t.Errorf("EffectiveClient() = %q, want %q", got, " box ")
+
+	want := map[string]Container{
+		"films": {Size: "5T", MaxStalled: 4, Category: "ptp", Target: QBittorrentTarget{
+			Name: "qbit-local", URL: "http://127.0.0.1:8080", Username: "admin", Password: "secret", BasicUser: "proxy", BasicPass: "proxy-secret",
+		}},
+		"padded": {Size: "1T", Target: QBittorrentTarget{Name: " box ", URL: "http://127.0.0.1:8081"}},
+		"shows":  {Size: "2T", Target: RTorrentTarget{Name: "rt-local", URL: "http://127.0.0.1:8000/RPC2", BasicUser: "rt-user", BasicPass: "rt-secret"}},
+		"music": {Size: "3T", Target: DelugeTarget{
+			Name: "deluge-local", Host: "127.0.0.1", Port: 58846, Username: "daemon", Password: "daemon-secret",
+		}},
+		"dropbox": {Size: "4T", Target: WatchDirTarget{Path: "/tmp/watch"}},
+		"both":    {Size: "1T", Target: WatchDirTarget{Path: "/tmp/both"}},
+	}
+	if !reflect.DeepEqual(cfg.Containers, want) {
+		t.Errorf("Containers = %#v\nwant %#v", cfg.Containers, want)
+	}
+}
+
+func TestParseFoldsAddPausedIntoStartPaused(t *testing.T) {
+	for _, tt := range []struct {
+		option string
+		want   bool
+	}{
+		{option: "", want: false},
+		{option: "startPaused: true", want: true},
+		{option: "addPaused: true", want: true},
+		{option: "startPaused: false\n    addPaused: true", want: true},
+		{option: "startPaused: true\n    addPaused: false", want: true},
+		{option: "startPaused: false\n    addPaused: false", want: false},
+	} {
+		t.Run(tt.option, func(t *testing.T) {
+			cfg, err := Parse([]byte(validConfigYAML()+"    "+tt.option+"\n"), zerolog.Nop())
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := cfg.Containers["main"].StartPaused; got != tt.want {
+				t.Errorf("StartPaused = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseTrimsTagsAndDropsBlankOnes(t *testing.T) {
+	for _, tt := range []struct {
+		tags string
+		want []string
+	}{
+		{tags: `[" archive ", "", "  ", ptp]`, want: []string{"archive", "ptp"}},
+		{tags: `[" ", ""]`, want: nil},
+		{tags: `[]`, want: nil},
+	} {
+		t.Run(tt.tags, func(t *testing.T) {
+			cfg, err := Parse([]byte(validConfigYAML()+"    tags: "+tt.tags+"\n"), zerolog.Nop())
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := cfg.Containers["main"].Tags; !slices.Equal(got, tt.want) {
+				t.Errorf("Tags = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func writeConfigFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(validConfigYAML()), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+}
+
+func TestFindPathLooksAtTheOverrideThenTheWorkingDirectoryThenTheDefaultPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Chdir(t.TempDir())
+	defaultPath := filepath.Join(home, ".config", "ptparchiver-go", "config.yaml")
+
+	if got, err := DefaultPath(); err != nil || got != defaultPath {
+		t.Fatalf("DefaultPath = %q, %v; want %q", got, err, defaultPath)
 	}
 
-	blank := Container{Client: "   "}
-	if got := blank.EffectiveClient(); got != "" {
-		t.Errorf("blank EffectiveClient() = %q, want empty string", got)
+	_, err := FindPath("")
+	if err == nil || !strings.Contains(err.Error(), filepath.Dir(defaultPath)) {
+		t.Fatalf("FindPath error = %v, want one that names %s", err, filepath.Dir(defaultPath))
+	}
+
+	writeConfigFile(t, defaultPath)
+	if got, err := FindPath(""); err != nil || got != defaultPath {
+		t.Errorf("FindPath with a file at the default path = %q, %v; want %q", got, err, defaultPath)
+	}
+
+	writeConfigFile(t, "config.yaml")
+	if got, err := FindPath(""); err != nil || got != "config.yaml" {
+		t.Errorf("FindPath with a file in the working directory = %q, %v; want config.yaml", got, err)
+	}
+
+	override := filepath.Join(t.TempDir(), "missing.yaml")
+	if got, err := FindPath(override); err != nil || got != override {
+		t.Errorf("FindPath with an override = %q, %v; want %q", got, err, override)
 	}
 }
 
@@ -749,8 +912,8 @@ containers:
 	if err != nil {
 		t.Fatalf("Parse of a config that still holds basicUser and basicPass under deluge: %v", err)
 	}
-	if got := cfg.DelugeClients["d1"].Host; got != "127.0.0.1" {
-		t.Errorf("deluge host = %q, want 127.0.0.1", got)
+	if got, want := cfg.Containers["c1"].Target, (DelugeTarget{Name: "d1", Host: "127.0.0.1", Port: 58846}); got != want {
+		t.Errorf("Target = %#v, want %#v", got, want)
 	}
 }
 

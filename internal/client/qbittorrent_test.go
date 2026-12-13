@@ -71,7 +71,7 @@ func newFakeQBit(t *testing.T, f *fakeQBit) *QBitClient {
 	}))
 	t.Cleanup(srv.Close)
 
-	qb, err := NewQBitClient(t.Context(), config.QBitConfig{URL: srv.URL, Username: "admin", Password: "secret"}, zerolog.Nop())
+	qb, err := NewQBitClient(t.Context(), config.QBittorrentTarget{URL: srv.URL, Username: "admin", Password: "secret"}, zerolog.Nop())
 	if err != nil {
 		t.Fatalf("NewQBitClient: %v", err)
 	}
@@ -94,16 +94,16 @@ func TestQBitAddTorrentSendsOptions(t *testing.T) {
 		wantPaused  string
 	}{
 		{
-			name:        "trimmed tags without empty entries",
-			opts:        AddOptions{Category: "ptp-archive", Tags: []string{" archive ", "", "  ", "ptp"}},
+			name:        "tags joined with commas",
+			opts:        AddOptions{Category: "ptp-archive", Tags: []string{"archive", "ptp"}},
 			wantTags:    "archive,ptp",
 			wantHasTags: true,
 			wantCat:     "ptp-archive",
 			wantPaused:  "false",
 		},
 		{
-			name:        "only blank tags sends no tags field",
-			opts:        AddOptions{Tags: []string{" ", ""}, Paused: true},
+			name:        "no tags sends no tags field",
+			opts:        AddOptions{Paused: true},
 			wantHasTags: false,
 			wantPaused:  "true",
 		},

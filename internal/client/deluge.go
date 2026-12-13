@@ -25,7 +25,7 @@ type DelugeClient struct {
 	client delugeRPC
 }
 
-func NewDelugeClient(ctx context.Context, cfg config.DelugeConfig) (*DelugeClient, error) {
+func NewDelugeClient(ctx context.Context, cfg config.DelugeTarget) (*DelugeClient, error) {
 	settings := deluge.Settings{
 		Hostname:         cfg.Host,
 		Port:             uint(cfg.Port),

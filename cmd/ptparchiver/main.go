@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -120,34 +119,13 @@ func init() {
 	runCmd.Flags().IntVar(&interval, "interval", config.DefaultInterval, "fetch interval in minutes")
 }
 
-func findConfig(logger zerolog.Logger) (string, error) {
-	if cfgFile != "" {
-		return cfgFile, nil
-	}
-
-	// Check current directory
-	if _, err := os.Stat("config.yaml"); err == nil {
-		return "config.yaml", nil
-	}
-
-	// Check ~/.config/ptparchiver-go/
-	home, err := os.UserHomeDir()
+func loadConfig(logger zerolog.Logger) (*config.Config, error) {
+	path, err := config.FindPath(cfgFile)
 	if err != nil {
-		logger.Error().Err(err).Msg("could not determine home directory")
-		return "", err
+		logger.Error().Err(err).Msg("no config file found")
+		return nil, err
 	}
 
-	configDir := filepath.Join(home, ".config", "ptparchiver-go")
-	configPath := filepath.Join(configDir, "config.yaml")
-	if _, err := os.Stat(configPath); err == nil {
-		return configPath, nil
-	}
-
-	logger.Error().Str("config_dir", configDir).Msg("no config file found")
-	return "", fmt.Errorf("no config file found in current directory or %s", configDir)
-}
-
-func loadConfig(path string, logger zerolog.Logger) (*config.Config, error) {
 	logger.Debug().Str("path", path).Msg("loading config file")
 	cfg, err := config.Load(path, logger)
 	if err != nil {
@@ -166,12 +144,7 @@ func commandContext(cmd *cobra.Command) context.Context {
 
 func runFetch(cmd *cobra.Command, args []string) error {
 	logger := log.With().Str("mode", "fetch").Logger()
-	configPath, err := findConfig(logger)
-	if err != nil {
-		return err
-	}
-
-	cfg, err := loadConfig(configPath, logger)
+	cfg, err := loadConfig(logger)
 	if err != nil {
 		return err
 	}
@@ -193,12 +166,12 @@ func runFetch(cmd *cobra.Command, args []string) error {
 func runInit(cmd *cobra.Command, args []string) error {
 	configPath := cfgFile
 	if configPath == "" {
-		home, err := os.UserHomeDir()
+		defaultPath, err := config.DefaultPath()
 		if err != nil {
 			log.Error().Err(err).Msg("could not determine home directory")
 			return fmt.Errorf("determine home directory: %w", err)
 		}
-		configPath = filepath.Join(home, ".config", "ptparchiver-go", "config.yaml")
+		configPath = defaultPath
 	}
 
 	if err := config.InitFile(configPath); err != nil {
@@ -213,12 +186,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 
 func runService(cmd *cobra.Command, args []string) error {
 	logger := log.With().Str("mode", "run").Logger()
-	configPath, err := findConfig(logger)
-	if err != nil {
-		return err
-	}
-
-	cfg, err := loadConfig(configPath, logger)
+	cfg, err := loadConfig(logger)
 	if err != nil {
 		return err
 	}

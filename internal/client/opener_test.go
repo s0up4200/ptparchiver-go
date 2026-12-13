@@ -19,7 +19,9 @@ import (
 )
 
 type clientRig struct {
-	cfg         *config.Config
+	qbittorrent config.QBittorrentTarget
+	rtorrent    config.RTorrentTarget
+	deluge      config.DelugeTarget
 	httpHits    atomic.Int32
 	delugeDials atomic.Int32
 }
@@ -58,11 +60,9 @@ func newClientRig(t *testing.T) *clientRig {
 		}
 	}()
 
-	rig.cfg = &config.Config{
-		QBitClients:   map[string]config.QBitConfig{"qb": {URL: srv.URL + "/qbit", Username: "admin", Password: "secret"}},
-		RTorrClients:  map[string]config.RTorrConfig{"rt": {URL: srv.URL + "/rtorrent"}},
-		DelugeClients: map[string]config.DelugeConfig{"dl": {Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Username: "admin", Password: "secret"}},
-	}
+	rig.qbittorrent = config.QBittorrentTarget{Name: "qb", URL: srv.URL + "/qbit", Username: "admin", Password: "secret"}
+	rig.rtorrent = config.RTorrentTarget{Name: "rt", URL: srv.URL + "/rtorrent"}
+	rig.deluge = config.DelugeTarget{Name: "dl", Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Username: "admin", Password: "secret"}
 	return rig
 }
 
@@ -86,24 +86,22 @@ func TestOpenerOpensTheContainerTarget(t *testing.T) {
 	watchDir := filepath.Join(t.TempDir(), "watch")
 
 	tests := []struct {
-		name      string
-		container config.Container
-		wantKind  string
-		wantErr   string
+		name     string
+		target   config.Target
+		wantKind string
+		wantErr  string
 	}{
-		{name: "qbittorrent", container: config.Container{Client: "qb"}, wantKind: "qbittorrent"},
-		{name: "rtorrent", container: config.Container{Client: "rt"}, wantKind: "rtorrent"},
-		{name: "deluge", container: config.Container{Client: "dl"}, wantErr: "failed to initialize deluge client dl"},
-		{name: "watch directory", container: config.Container{WatchDir: watchDir}, wantKind: "watch directory"},
-		{name: "watch directory wins over client", container: config.Container{Client: "qb", WatchDir: watchDir}, wantKind: "watch directory"},
-		{name: "unknown client", container: config.Container{Client: "missing"}, wantErr: "client missing not found"},
-		{name: "no target", container: config.Container{}, wantErr: "must specify either watchDir or client"},
+		{name: "qbittorrent", target: rig.qbittorrent, wantKind: "qbittorrent"},
+		{name: "rtorrent", target: rig.rtorrent, wantKind: "rtorrent"},
+		{name: "deluge", target: rig.deluge, wantErr: "failed to initialize deluge client dl"},
+		{name: "watch directory", target: config.WatchDirTarget{Path: watchDir}, wantKind: "watch directory"},
+		{name: "no target", target: nil, wantErr: "no torrent client for the container target"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			tc, err := NewOpener(rig.cfg, zerolog.New(&logs)).Open(t.Context(), tt.container)
+			tc, err := NewOpener(zerolog.New(&logs)).Open(t.Context(), tt.target)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("Open error = %v, want it to contain %q", err, tt.wantErr)
@@ -141,9 +139,9 @@ func TestOpenerStopsWhenContextIsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	for _, name := range []string{"qb", "rt", "dl"} {
+	for name, target := range map[string]config.Target{"qb": rig.qbittorrent, "rt": rig.rtorrent, "dl": rig.deluge} {
 		t.Run(name, func(t *testing.T) {
-			_, err := NewOpener(rig.cfg, zerolog.Nop()).Open(ctx, config.Container{Client: name})
+			_, err := NewOpener(zerolog.Nop()).Open(ctx, target)
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("Open error = %v, want context.Canceled", err)
 			}

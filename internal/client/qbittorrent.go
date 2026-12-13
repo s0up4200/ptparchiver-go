@@ -17,7 +17,7 @@ type QBitClient struct {
 	log    zerolog.Logger
 }
 
-func NewQBitClient(ctx context.Context, cfg config.QBitConfig, logger zerolog.Logger) (*QBitClient, error) {
+func NewQBitClient(ctx context.Context, cfg config.QBittorrentTarget, logger zerolog.Logger) (*QBitClient, error) {
 	qb := qbittorrent.NewClient(qbittorrent.Config{
 		Host:      cfg.URL,
 		Username:  cfg.Username,
@@ -43,7 +43,7 @@ func (c *QBitClient) AddTorrent(ctx context.Context, torrentData []byte, name st
 	qbtOpts := &qbittorrent.TorrentAddOptions{
 		Paused:   opts.Paused,
 		Category: opts.Category,
-		Tags:     qbitTags(opts.Tags),
+		Tags:     strings.Join(opts.Tags, ","),
 	}
 
 	res, err := c.client.AddTorrentFromMemoryCtx(ctx, torrentData, qbtOpts.Prepare())
@@ -54,16 +54,6 @@ func (c *QBitClient) AddTorrent(ctx context.Context, torrentData []byte, name st
 		return fmt.Errorf("qbittorrent failed to add %d torrent(s)", res.FailureCount)
 	}
 	return nil
-}
-
-func qbitTags(tags []string) string {
-	kept := make([]string, 0, len(tags))
-	for _, tag := range tags {
-		if trimmed := strings.TrimSpace(tag); trimmed != "" {
-			kept = append(kept, trimmed)
-		}
-	}
-	return strings.Join(kept, ",")
 }
 
 func (c *QBitClient) GetFreeSpace(ctx context.Context) (uint64, error) {

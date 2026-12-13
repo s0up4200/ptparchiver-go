@@ -35,12 +35,12 @@ const sampleConfigHeader = `# PTP Archiver Configuration
 
 `
 
-func sampleConfig() Config {
-	return Config{
+func sampleConfig() rawConfig {
+	return rawConfig{
 		ApiKey:  "",
 		ApiUser: "",
 		BaseURL: DefaultBaseURL,
-		QBitClients: map[string]QBitConfig{
+		QBitClients: map[string]rawQBittorrent{
 			"qbit-local": {
 				URL:       "http://localhost:8080",
 				Username:  "admin",
@@ -49,14 +49,14 @@ func sampleConfig() Config {
 				BasicPass: "",
 			},
 		},
-		RTorrClients: map[string]RTorrConfig{
+		RTorrClients: map[string]rawRTorrent{
 			"rtorrent-remote": {
 				URL:       "http://mydomain.com/rutorrent/plugins/httprpc/action.php",
 				BasicUser: "",
 				BasicPass: "",
 			},
 		},
-		DelugeClients: map[string]DelugeConfig{
+		DelugeClients: map[string]rawDeluge{
 			"deluge-local": {
 				Host:     "localhost",
 				Port:     58846,
@@ -64,7 +64,7 @@ func sampleConfig() Config {
 				Password: "adminadmin",
 			},
 		},
-		Containers: map[string]Container{
+		Containers: map[string]rawContainer{
 			"qbit-container": {
 				Size:       "5T",
 				MaxStalled: 5,
@@ -92,6 +92,31 @@ func sampleConfig() Config {
 		FetchSleep: MinFetchSleep,
 		Interval:   DefaultInterval,
 	}
+}
+
+func DefaultPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "ptparchiver-go", "config.yaml"), nil
+}
+
+func FindPath(override string) (string, error) {
+	if override != "" {
+		return override, nil
+	}
+	if _, err := os.Stat("config.yaml"); err == nil {
+		return "config.yaml", nil
+	}
+	defaultPath, err := DefaultPath()
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(defaultPath); err == nil {
+		return defaultPath, nil
+	}
+	return "", fmt.Errorf("no config file found in current directory or %s", filepath.Dir(defaultPath))
 }
 
 func InitFile(path string) error {
