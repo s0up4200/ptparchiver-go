@@ -35,6 +35,8 @@ services:
 
   rtorrent-0.16.28:
     image: crazymax/rtorrent-rutorrent:5.3.25-0.16.28
+    environment:
+      RU_REMOVE_CORE_PLUGINS: "retrackers"
     ports:
       - "127.0.0.1::8000"
       - "127.0.0.1::8080"

@@ -103,6 +103,7 @@ The images are pinned to full version tags, and Dependabot does not watch the co
 - Port 8000 answers 502 to a request without `Content-Type: text/xml`. go-rtorrent sets it, and `curl --data` does not.
 - ruTorrent passes a call through `plugins/httprpc/action.php` to rTorrent as untrusted, and rTorrent refuses some calls on such a connection, `system.hostname` among them. ptparchiver checks the connection with that call (issue #77).
 - `d.state` is 1 for a started torrent and 0 for a stopped one. A started torrent without data stays open and active, and its message is a tracker error, because the tracker host does not resolve.
+- The retrackers plugin of ruTorrent stops each new torrent and starts it again from a background script, so a torrent that was added started reads as stopped for a moment. ruTorrent loads its plugins into rTorrent about ten seconds after the container starts, so the first scenarios do not show it. The rig removes the plugin with `RU_REMOVE_CORE_PLUGINS`.
 - rTorrent reports the info hash in upper case.
 - For a complete torrent, the handle writes the payload into `/downloads/temp`, the default directory, as the user `rtorrent`, and then adds the torrent started. rTorrent checks the hash at the start. It does not check a stopped torrent, so a stopped torrent is never complete.
 - `d.erase` removes the torrent and leaves its data. The handle removes the payload that it wrote.
