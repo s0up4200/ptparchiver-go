@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/docker/go-units"
@@ -18,10 +18,6 @@ import (
 	"github.com/s0up4200/ptparchiver-go/internal/ptp"
 )
 
-func init() {
-	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.RFC3339})
-}
-
 type ClientOpener interface {
 	Open(ctx context.Context, container config.Container) (client.TorrentClient, error)
 }
@@ -30,11 +26,38 @@ type PTPSource interface {
 	Fetch(ctx context.Context, request ptp.FetchRequest) (ptp.FetchedTorrent, error)
 }
 
+type Clock interface {
+	Now() time.Time
+	Sleep(ctx context.Context, d time.Duration) error
+}
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
+
+func (systemClock) Sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 type Option func(*clientOptions)
 
 type clientOptions struct {
 	opener ClientOpener
 	source PTPSource
+	clock  Clock
+}
+
+func WithClock(clock Clock) Option {
+	return func(o *clientOptions) {
+		o.clock = clock
+	}
 }
 
 func WithPTPSource(source PTPSource) Option {
@@ -50,14 +73,14 @@ func WithClientOpener(opener ClientOpener) Option {
 }
 
 type Client struct {
-	cfg     *config.Config
-	opener  ClientOpener
-	source  PTPSource
-	clients map[string]client.TorrentClient
-	log     zerolog.Logger
+	cfg    *config.Config
+	opener ClientOpener
+	source PTPSource
+	clock  Clock
+	log    zerolog.Logger
 }
 
-func NewClient(ctx context.Context, cfg *config.Config, ver string, opts ...Option) (*Client, error) {
+func NewClient(cfg *config.Config, ver string, opts ...Option) (*Client, error) {
 	var options clientOptions
 	for _, opt := range opts {
 		if opt != nil {
@@ -84,51 +107,12 @@ func NewClient(ctx context.Context, cfg *config.Config, ver string, opts ...Opti
 		source = ptpSource
 	}
 
-	c := &Client{
-		cfg:     cfg,
-		opener:  opener,
-		source:  source,
-		clients: make(map[string]client.TorrentClient),
-		log:     logger,
+	clock := options.clock
+	if clock == nil {
+		clock = systemClock{}
 	}
 
-	activeClients := make(map[string]config.Container)
-	for _, name := range slices.Sorted(maps.Keys(cfg.Containers)) {
-		container := cfg.Containers[name]
-		clientName := container.EffectiveClient()
-		if _, seen := activeClients[clientName]; clientName != "" && !seen {
-			activeClients[clientName] = container
-		}
-	}
-
-	for _, name := range slices.Sorted(maps.Keys(activeClients)) {
-		logger.Debug().
-			Str("client", name).
-			Msg("connecting to torrent client")
-
-		tc, err := opener.Open(ctx, activeClients[name])
-		if err != nil {
-			return nil, errors.Join(err, c.Close())
-		}
-
-		logger.Info().
-			Str("client", name).
-			Msg("successfully connected to torrent client")
-
-		c.clients[name] = tc
-	}
-
-	return c, nil
-}
-
-func (c *Client) Close() error {
-	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(c.clients)) {
-		if err := c.clients[name].Close(); err != nil {
-			errs = append(errs, fmt.Errorf("close client %s: %w", name, err))
-		}
-	}
-	return errors.Join(errs...)
+	return &Client{cfg: cfg, opener: opener, source: source, clock: clock, log: logger}, nil
 }
 
 func (c *Client) FetchForContainer(ctx context.Context, name string) error {
@@ -138,29 +122,21 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 		return fmt.Errorf("container %s not found", name)
 	}
 
-	var torrentClient client.TorrentClient
-	if container.UsesWatchDir() {
-		watchClient, err := c.opener.Open(ctx, container)
-		if err != nil {
-			c.log.Error().Err(err).Str("watchDir", container.WatchDir).Msg("failed to create watch directory client")
-			return err
-		}
-		defer func() {
-			if err := watchClient.Close(); err != nil {
-				c.log.Warn().Err(err).Str("container", name).Msg("failed to close watch directory client")
-			}
-		}()
-		torrentClient = watchClient
-	} else if clientName := container.EffectiveClient(); clientName != "" {
-		torrentClient, ok = c.clients[clientName]
-		if !ok {
-			c.log.Error().Str("client", clientName).Msg("client not found")
-			return fmt.Errorf("client %s not found", clientName)
-		}
-	} else {
+	if !container.UsesWatchDir() && container.EffectiveClient() == "" {
 		c.log.Error().Str("container", name).Msg("container must specify either watchDir or client")
 		return fmt.Errorf("container %s must specify either watchDir or client", name)
 	}
+
+	torrentClient, err := c.opener.Open(ctx, container)
+	if err != nil {
+		c.log.Error().Err(err).Str("container", name).Msg("failed to open the torrent client of the container")
+		return err
+	}
+	defer func() {
+		if err := torrentClient.Close(); err != nil {
+			c.log.Warn().Err(err).Str("container", name).Msg("failed to close the torrent client of the container")
+		}
+	}()
 
 	if counter, countsStalled := torrentClient.(client.StalledCounter); countsStalled && container.MaxStalled > 0 {
 		stalledCount, err := counter.CountStalledTorrents(ctx, container.Category)
@@ -188,7 +164,6 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 
 	spaceReporter, checksSpace := torrentClient.(client.FreeSpaceReporter)
 	var freeSpace uint64
-	var err error
 	if checksSpace {
 		freeSpace, err = spaceReporter.GetFreeSpace(ctx)
 		if err != nil {
@@ -205,6 +180,11 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 			return nil
 		}
 	}
+
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("stopped before asking PTP for a torrent: %w", err)
+	}
+	ctx = context.WithoutCancel(ctx)
 
 	c.log.Info().
 		Str("container", name).
@@ -292,18 +272,29 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 }
 
 func (c *Client) FetchAll(ctx context.Context) error {
-	var errors []error
-	containers := make([]string, 0, len(c.cfg.Containers))
-
-	for name := range c.cfg.Containers {
-		containers = append(containers, name)
+	containers := slices.Sorted(maps.Keys(c.cfg.Containers))
+	if len(containers) == 0 {
+		return errors.New("no containers to fetch for")
 	}
-
 	c.log.Debug().
 		Int("containerCount", len(containers)).
 		Msg("starting fetch for all containers")
 
+	var failed []string
+	var errs []error
+	var stopped error
 	for i, name := range containers {
+		if i > 0 {
+			c.log.Debug().
+				Int("seconds", c.cfg.FetchSleep).
+				Msg("sleeping between container fetches")
+			_ = c.clock.Sleep(ctx, time.Duration(c.cfg.FetchSleep)*time.Second)
+		}
+		if err := ctx.Err(); err != nil {
+			stopped = fmt.Errorf("stopped before container %s: %w", name, err)
+			break
+		}
+
 		c.log.Debug().
 			Str("container", name).
 			Int("index", i+1).
@@ -311,26 +302,65 @@ func (c *Client) FetchAll(ctx context.Context) error {
 			Msg("processing container")
 
 		if err := c.FetchForContainer(ctx, name); err != nil {
-			errors = append(errors, fmt.Errorf("%s: %w", name, err))
-		}
-
-		// only sleep if this isn't the last container
-		if i < len(containers)-1 {
-			c.log.Debug().
-				Int("seconds", c.cfg.FetchSleep).
-				Msg("sleeping between container fetches")
-			time.Sleep(time.Duration(c.cfg.FetchSleep) * time.Second)
+			failed = append(failed, name)
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
 
-	if len(errors) > 0 {
+	if len(failed) > 0 {
 		c.log.Error().
-			Int("failedCount", len(errors)).
-			Errs("errors", errors).
+			Int("failedCount", len(failed)).
+			Strs("failedContainers", failed).
+			Errs("errors", errs).
 			Msg("failed to fetch for some containers")
-		return nil
+		return errors.Join(fmt.Errorf("fetch failed for %d of %d containers (%s): %w",
+			len(failed), len(containers), strings.Join(failed, ", "), errors.Join(errs...)), stopped)
+	}
+	if stopped != nil {
+		return stopped
 	}
 
 	c.log.Info().Msg("successfully completed fetch for all containers")
 	return nil
+}
+
+func (c *Client) Run(ctx context.Context, interval time.Duration) error {
+	for {
+		started := c.clock.Now()
+		_ = c.FetchAll(ctx)
+		if ctx.Err() != nil {
+			break
+		}
+
+		nextRun := started.Add(interval)
+		wait := nextRun.Sub(c.clock.Now())
+		if wait < 0 {
+			wait = 0
+			nextRun = c.clock.Now()
+		}
+		c.log.Info().
+			Time("nextRun", nextRun).
+			Msgf("scheduling next fetch in %s", formatDuration(wait))
+
+		if err := c.clock.Sleep(ctx, wait); err != nil {
+			break
+		}
+		c.log.Info().Msg("performing scheduled fetch")
+	}
+
+	c.log.Info().Msg("archiver service stopped")
+	return nil
+}
+
+func formatDuration(d time.Duration) string {
+	hours := int(d.Hours())
+	minutes := int(d.Minutes()) % 60
+
+	if hours > 0 {
+		if minutes > 0 {
+			return fmt.Sprintf("%d hours %d minutes", hours, minutes)
+		}
+		return fmt.Sprintf("%d hours", hours)
+	}
+	return fmt.Sprintf("%d minutes", minutes)
 }

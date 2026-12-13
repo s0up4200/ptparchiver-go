@@ -16,6 +16,12 @@ type Answer struct {
 	status     int
 	body       []byte
 	assignment *assignment
+	before     func()
+}
+
+func (a Answer) After(do func()) Answer {
+	a.before = do
+	return a
 }
 
 type assignment struct {
@@ -165,6 +171,9 @@ func (p *FakePTP) serveArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Unlock()
 
+	if answer.before != nil {
+		answer.before()
+	}
 	if answer.assignment == nil {
 		w.WriteHeader(answer.status)
 		w.Write(answer.body)

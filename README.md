@@ -228,6 +228,8 @@ ptparchiver --debug fetch
 ptparchiver help
 ```
 
+`fetch` and `run` connect to a torrent client only when they work on a container that uses it. A client that is down fails its own containers and no others. `fetch` without a container name goes through the containers in the order of their names and exits with a non-zero code when one of them failed. The error names the failed containers.
+
 ### Running as a Service
 
 The `run` command starts ptparchiver in service mode, continuously fetching torrents at a specified interval. The interval can be configured in three ways (in order of precedence):
@@ -235,6 +237,8 @@ The `run` command starts ptparchiver in service mode, continuously fetching torr
 1. Command line flag: `--interval <minutes>`
 2. Config file: `interval: <minutes>`
 3. Default value: 360 minutes (6 hours)
+
+A cycle in which a container fails is logged, and the service keeps running: it connects to the client again in the next cycle. The service stops on `SIGINT` (Ctrl+C) and `SIGTERM` with exit code 0. A torrent that PTP has already assigned is added to the client before the service exits. A second signal stops it at once.
 
 When running in Docker, you can configure the interval in your docker-compose.yml:
 

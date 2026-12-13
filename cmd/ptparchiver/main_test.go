@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -204,10 +206,12 @@ containers:
 }
 
 func TestRunServiceAllowsCLIIntervalOverrideWhenConfigIntervalIsZero(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
 	var clientHits atomic.Int32
 	clientSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientHits.Add(1)
-		http.Error(w, "stop after client init", http.StatusInternalServerError)
+		cancel()
+		http.Error(w, "stop after the first cycle reaches the client", http.StatusInternalServerError)
 	}))
 	t.Cleanup(clientSrv.Close)
 
@@ -234,19 +238,36 @@ containers:
 	withCLIState(t, path)
 
 	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
 	cmd.Flags().IntVar(&interval, "interval", config.DefaultInterval, "fetch interval in minutes")
 	if err := cmd.ParseFlags([]string{"--interval", "30"}); err != nil {
 		t.Fatalf("ParseFlags: %v", err)
 	}
 
-	err := runService(cmd, nil)
-	if err == nil {
-		t.Fatal("runService succeeded against failing qbit stub, want client error")
-	}
-	if strings.Contains(err.Error(), "interval") {
-		t.Errorf("error = %q, want CLI --interval 30 to override config interval: 0", err)
+	if err := runService(cmd, nil); err != nil {
+		t.Fatalf("runService error = %v, want a clean stop after CLI --interval 30 overrides config interval: 0", err)
 	}
 	if got := clientHits.Load(); got == 0 {
-		t.Errorf("expected runService to proceed to client init after valid CLI override")
+		t.Errorf("expected runService to reach the client in its first cycle after a valid CLI override")
+	}
+}
+
+func TestAFailedCommandPrintsNoUsage(t *testing.T) {
+	withCLIState(t, "")
+	var output bytes.Buffer
+	rootCmd.SetOut(&output)
+	rootCmd.SetErr(&output)
+	rootCmd.SetArgs([]string{"fetch", "--config", filepath.Join(t.TempDir(), "missing.yaml")})
+	t.Cleanup(func() {
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+		rootCmd.SetArgs(nil)
+	})
+
+	if err := rootCmd.Execute(); err == nil {
+		t.Fatal("fetch with a missing config succeeded, want an error")
+	}
+	if strings.Contains(output.String(), "Usage:") {
+		t.Errorf("a failed fetch printed the usage text:\n%s", output.String())
 	}
 }
