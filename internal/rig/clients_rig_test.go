@@ -21,9 +21,11 @@ func stalledClients() []clientCase {
 }
 
 func freeSpaceClients() []clientCase {
-	return qbittorrentClients()
+	return append(qbittorrentClients(), delugeCase)
 }
 
+var delugeCase = clientCase{name: "Deluge", open: rig.Deluge}
+
 func containerClients() []clientCase {
-	return qbittorrentClients()
+	return append(qbittorrentClients(), delugeCase)
 }
