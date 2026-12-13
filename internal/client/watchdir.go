@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/rs/zerolog/log"
+	"github.com/rs/zerolog"
 )
 
 const (
@@ -23,18 +23,20 @@ const (
 type WatchDirClient struct {
 	watchDir string
 	link     func(root *os.Root, oldname, newname string) error
+	log      zerolog.Logger
 }
 
-func NewWatchDirClient(watchDir string) (*WatchDirClient, error) {
+func NewWatchDirClient(watchDir string, logger zerolog.Logger) (*WatchDirClient, error) {
 	if err := os.MkdirAll(watchDir, 0755); err != nil {
-		log.Error().Err(err).Str("watchDir", watchDir).Msg("failed to create watch directory")
+		logger.Error().Err(err).Str("watchDir", watchDir).Msg("failed to create watch directory")
 		return nil, fmt.Errorf("failed to create watch directory: %w", err)
 	}
 
-	log.Debug().Str("watchDir", watchDir).Msg("created watch directory client")
+	logger.Debug().Str("watchDir", watchDir).Msg("created watch directory client")
 	return &WatchDirClient{
 		watchDir: watchDir,
 		link:     (*os.Root).Link,
+		log:      logger,
 	}, nil
 }
 
@@ -61,7 +63,7 @@ func (c *WatchDirClient) AddTorrent(ctx context.Context, torrentData []byte, nam
 	}
 	defer func() {
 		if err := root.Remove(tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Warn().Err(err).Str("watchDir", c.watchDir).Str("file", tmpName).Msg("failed to remove temporary torrent file")
+			c.log.Warn().Err(err).Str("watchDir", c.watchDir).Str("file", tmpName).Msg("failed to remove temporary torrent file")
 		}
 	}()
 
@@ -80,7 +82,7 @@ func (c *WatchDirClient) AddTorrent(ctx context.Context, torrentData []byte, nam
 		return fmt.Errorf("save %s to watch directory %s: %w", fileName, c.watchDir, err)
 	}
 
-	log.Info().
+	c.log.Info().
 		Str("path", filepath.Join(c.watchDir, fileName)).
 		Str("torrentID", opts.TorrentID).
 		Msg("saved torrent file to watch directory")
@@ -94,7 +96,7 @@ func (c *WatchDirClient) publishNoReplace(root *os.Root, tmpName, fileName strin
 		return err
 	}
 
-	log.Debug().Err(err).Str("watchDir", c.watchDir).Msg("hard link failed, falling back to rename")
+	c.log.Debug().Err(err).Str("watchDir", c.watchDir).Msg("hard link failed, falling back to rename")
 
 	_, statErr := root.Lstat(fileName)
 	if statErr == nil {

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/zeebo/bencode"
 )
 
@@ -36,6 +38,39 @@ func TestNewRefusesABaseURLThatIsNotAnHTTPURL(t *testing.T) {
 				t.Fatal("New succeeded, want an error for the base URL")
 			}
 		})
+	}
+}
+
+func TestFetchWritesToTheLoggerItWasGiven(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/archive.php":
+			_, _ = w.Write([]byte(`{"Status":"Ok","ContainerID":7,"TorrentID":"12345","ScriptVersion":"99.0"}`))
+		case "/torrents.php":
+			_, _ = w.Write(mustEncodeBencode(t, map[string]any{"info": map[string]any{"name": "Film", "length": int64(4096)}}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	var logs bytes.Buffer
+	c, err := New(srv.URL, "test-user", "test-key", WithLogger(zerolog.New(&logs).With().Str("mode", "fetch").Logger()))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	if _, err := c.Fetch(t.Context(), moviesRequest); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+
+	lines := slices.Collect(strings.Lines(logs.String()))
+	if len(lines) != 2 {
+		t.Fatalf("logger got %d lines, want one for the newer script version and one for the fetch response: %q", len(lines), lines)
+	}
+	for _, line := range lines {
+		if !strings.Contains(line, `"mode":"fetch"`) {
+			t.Errorf("log line without the field of the logger: %s", line)
+		}
 	}
 }
 

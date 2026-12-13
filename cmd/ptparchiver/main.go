@@ -120,7 +120,7 @@ func init() {
 	runCmd.Flags().IntVar(&interval, "interval", config.DefaultInterval, "fetch interval in minutes")
 }
 
-func findConfig() (string, error) {
+func findConfig(logger zerolog.Logger) (string, error) {
 	if cfgFile != "" {
 		return cfgFile, nil
 	}
@@ -133,7 +133,7 @@ func findConfig() (string, error) {
 	// Check ~/.config/ptparchiver-go/
 	home, err := os.UserHomeDir()
 	if err != nil {
-		log.Error().Err(err).Msg("could not determine home directory")
+		logger.Error().Err(err).Msg("could not determine home directory")
 		return "", err
 	}
 
@@ -143,15 +143,15 @@ func findConfig() (string, error) {
 		return configPath, nil
 	}
 
-	log.Error().Str("config_dir", configDir).Msg("no config file found")
+	logger.Error().Str("config_dir", configDir).Msg("no config file found")
 	return "", fmt.Errorf("no config file found in current directory or %s", configDir)
 }
 
-func loadConfig(path string) (*config.Config, error) {
-	log.Debug().Str("path", path).Msg("loading config file")
-	cfg, err := config.Load(path, log.Logger)
+func loadConfig(path string, logger zerolog.Logger) (*config.Config, error) {
+	logger.Debug().Str("path", path).Msg("loading config file")
+	cfg, err := config.Load(path, logger)
 	if err != nil {
-		log.Error().Err(err).Str("path", path).Msg("failed to load config file")
+		logger.Error().Err(err).Str("path", path).Msg("failed to load config file")
 		return nil, err
 	}
 	return cfg, nil
@@ -165,20 +165,21 @@ func commandContext(cmd *cobra.Command) context.Context {
 }
 
 func runFetch(cmd *cobra.Command, args []string) error {
-	configPath, err := findConfig()
+	logger := log.With().Str("mode", "fetch").Logger()
+	configPath, err := findConfig(logger)
 	if err != nil {
 		return err
 	}
 
-	cfg, err := loadConfig(configPath)
+	cfg, err := loadConfig(configPath, logger)
 	if err != nil {
 		return err
 	}
 
 	ctx := commandContext(cmd)
-	client, err := archiver.NewClient(cfg, version.Version)
+	client, err := archiver.NewClient(cfg, version.Version, logger)
 	if err != nil {
-		log.Error().Err(err).Msg("failed to create client")
+		logger.Error().Err(err).Msg("failed to create client")
 		return fmt.Errorf("failed to create client: %w", err)
 	}
 
@@ -211,29 +212,30 @@ func runInit(cmd *cobra.Command, args []string) error {
 }
 
 func runService(cmd *cobra.Command, args []string) error {
-	configPath, err := findConfig()
+	logger := log.With().Str("mode", "run").Logger()
+	configPath, err := findConfig(logger)
 	if err != nil {
 		return err
 	}
 
-	cfg, err := loadConfig(configPath)
+	cfg, err := loadConfig(configPath, logger)
 	if err != nil {
 		return err
 	}
 
 	intervalDuration, err := config.ResolveInterval(cmd.Flags().Changed("interval"), interval, cfg.Interval)
 	if err != nil {
-		log.Error().Err(err).Msg("invalid service interval")
+		logger.Error().Err(err).Msg("invalid service interval")
 		return err
 	}
 	serviceInterval := int(intervalDuration / time.Minute)
 
-	log.Info().
+	logger.Info().
 		Int("interval", serviceInterval).
 		Str("schedule", fmt.Sprintf("every %d minutes", serviceInterval)).
 		Msg("starting archiver service")
 
-	client, err := archiver.NewClient(cfg, version.Version)
+	client, err := archiver.NewClient(cfg, version.Version, logger)
 	if err != nil {
 		return fmt.Errorf("failed to create client: %w", err)
 	}

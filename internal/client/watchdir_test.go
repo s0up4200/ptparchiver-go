@@ -11,13 +11,15 @@ import (
 	"testing"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/rs/zerolog"
 )
 
 func newTestWatchDir(t *testing.T) (*WatchDirClient, string, string) {
 	t.Helper()
 	parent := t.TempDir()
 	watchDir := filepath.Join(parent, "watch")
-	wd, err := NewWatchDirClient(watchDir)
+	wd, err := NewWatchDirClient(watchDir, zerolog.Nop())
 	if err != nil {
 		t.Fatalf("NewWatchDirClient: %v", err)
 	}

@@ -5,20 +5,23 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/rs/zerolog"
+
 	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
 type Opener struct {
 	cfg *config.Config
+	log zerolog.Logger
 }
 
-func NewOpener(cfg *config.Config) *Opener {
-	return &Opener{cfg: cfg}
+func NewOpener(cfg *config.Config, logger zerolog.Logger) *Opener {
+	return &Opener{cfg: cfg, log: logger}
 }
 
 func (o *Opener) Open(ctx context.Context, container config.Container) (TorrentClient, error) {
 	if container.UsesWatchDir() {
-		wd, err := NewWatchDirClient(container.WatchDir)
+		wd, err := NewWatchDirClient(container.WatchDir, o.log)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create watch directory client: %w", err)
 		}
@@ -31,14 +34,14 @@ func (o *Opener) Open(ctx context.Context, container config.Container) (TorrentC
 	}
 
 	if qbitConfig, ok := o.cfg.QBitClients[name]; ok {
-		qb, err := NewQBitClient(ctx, qbitConfig)
+		qb, err := NewQBitClient(ctx, qbitConfig, o.log)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize qbittorrent client %s: %w", name, err)
 		}
 		return qb, nil
 	}
 	if rtorrConfig, ok := o.cfg.RTorrClients[name]; ok {
-		rt, err := NewRTorrentClient(ctx, rtorrConfig)
+		rt, err := NewRTorrentClient(ctx, rtorrConfig, o.log)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize rtorrent client %s: %w", name, err)
 		}
