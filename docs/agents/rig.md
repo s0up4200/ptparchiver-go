@@ -13,6 +13,10 @@ The rig runs the built `ptparchiver` from start to end and checks what it did. I
 
 `go test ./...` runs the scenarios that need no container: the fake PTP and a watch directory. They run on Linux, macOS, and Windows.
 
+`make rig` runs every scenario. It needs Docker, and it fails when Docker does not answer. It starts each client container on first use, in a compose project of its own with host ports that Docker picks, so two runs on one machine do not collide. At the end it removes the project with its volumes, also after a failure. CI runs it on `ubuntu-latest`, and the release build and the Docker build need it.
+
+`RIG_KEEP=1 make rig` leaves the containers running and prints the command that removes that one project. There is no command that removes every rig on the machine, because it would stop the run of another agent. A run that is killed, by the test timeout for example, also leaves its containers: the first line of the output names the project, and `docker compose -p <project> down --volumes` removes it.
+
 `PTPARCHIVER_BIN=/absolute/path/to/ptparchiver go test -count=1 ./internal/rig` runs the rig against an existing binary instead of a build of the working tree. Use it to show what another build does. The runner refuses the variable without `-count=1`, because `go test` cannot see a replaced binary and would show a cached result.
 
 A change to any file of the module makes `go test` run the rig again: the runner reads each directory of the module before it builds.
@@ -23,6 +27,9 @@ A change to any file of the module makes `go test` run the rig again: the runner
 - **Guard** (`config.go`): `CheckConfig` returns the only value that the runner accepts. It refuses a config unless `baseUrl`, each qBittorrent and rTorrent `url`, and each Deluge `host` hold a loopback IP literal, `apiUser` and `apiKey` are `rig.APIUser` and `rig.APIKey`, no `watchDir` is a network path, and every key is one that the guard knows. A host name, `localhost` included, is refused. A config without `baseUrl` reaches the real PTP, so a missing `baseUrl` is refused.
 - **Fake PTP** (`fakeptp.go`): `Script` queues answers for a Container name: `Assign`, `AssignWithScriptVersion`, `AssignWithDownload`, `PTPError`, `PTPMessage`, and `HTTPStatus`. `Requests` and `RequestsTo` return the request log. A request with no scripted answer gets an HTTP error and fails the scenario.
 - **Synthetic torrent builder** (`torrent.go`): `PayloadTorrent` and `DeclaredTorrent`. The name decides the info hash.
+
+- **Client handle** (`client.go`, `qbittorrent.go`): one `Client` interface for the watch directory and each torrent client. A scenario opens a handle with `rig.WatchDir(t)` or `rig.QBittorrent(t, version)`. `Target` gives the YAML that points a Container at the client, and `Torrent` reports the state of a torrent as one value: present, category, tags, paused, complete. A handle reads its client through the client library, called directly, never through `internal/client`. At the end of a scenario it removes every torrent from the client, and after a failure it prints the logs of the container.
+- **Containers** (`compose.go`, `compose.yaml`): the compose file holds every client container. The rig starts a service on first use and publishes its port on `127.0.0.1` only. No BitTorrent port is published.
 
 The answer shapes of the fake PTP come from what ptparchiver parses. They prove how the program handles these shapes, not that PTP sends them.
 
@@ -36,3 +43,31 @@ The answer shapes of the fake PTP come from what ptparchiver parses. They prove 
 6. Prove the scenario red: make one change to the program that the scenario must catch, and run it. Name that change and show the failing run in the pull request.
 
 A config key that can hold a host must be added to the guard before a scenario can use it, with a refusal test.
+
+A scenario that needs a container goes in a file with `//go:build rig`. A handle refuses to start a container without that tag, so `go test ./...` never starts one. Container scenarios share one container for each client and run one after the other, so they do not call `t.Parallel`. A torrent takes its name from the scenario (`declaredTorrent`), so two scenarios never add the same info hash. Poll for the state that the scenario expects (`waitForState`): a client can answer an add before it has the torrent, and it sets some fields a moment later.
+
+## Add a client
+
+1. Add the service to `compose.yaml`: an image pinned to a full version tag, the port on `"127.0.0.1::<port>"`, the download directory as a 64 MiB tmpfs, and the settings as an inline `configs` entry. Mount nothing from the host, so nothing is written into the checkout and no file of another user is left behind.
+2. Start from a known login, with DHT, PeX, LSD, and queueing off.
+3. Write the adapter next to `qbittorrent.go`. It implements `Client`, waits for the client by polling, and reads it through the client library that `go.mod` already holds.
+4. Add the client to the lists in `clients_rig_test.go`, so the scenarios shared by every client run on it.
+5. Write its traps down below.
+
+## Pins
+
+The images are pinned to full version tags, and Dependabot does not watch the compose file. Raise a pin by hand when a new release of the client is out and users install it, and run `make rig` on the change. A pin that exists to show the behaviour of an old release stays.
+
+| Service | Image | Why this version |
+|---|---|---|
+| `qbittorrent-5.3.1` | `lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492` | The newest release when the rig was built. |
+
+## qBittorrent traps
+
+- The WebUI keys sit under `[Preferences]` in the config, with no `Meta\MigrationVersion` key. qBittorrent 5.3 moved them to their own section and migrates the old place only when that key is absent, so this form works before and after 5.3.
+- Host-header validation and CSRF protection are off, because the host port differs from the port in the container.
+- `WebUI\Password_PBKDF2` holds the hash of the password `adminadmin`. With a hash in the file, qBittorrent prints no temporary password.
+- From 5.2 an add can be answered as pending, before the client has the torrent. Poll for the torrent after a fetch.
+- A torrent with no data, no peers, and a dead tracker shows as `stalledDL` when queueing is off. For up to a second after the add, a started and a stopped torrent both show as `checkingResumeData`. The handle waits until that state is over, so a state it returns is settled.
+- The config file is copied into the container with mode 0644. The default mode is read-only, and qBittorrent writes its settings to this file.
+- `Connection\ResolvePeerCountries=false` stops the download of the GeoIP database at start.
