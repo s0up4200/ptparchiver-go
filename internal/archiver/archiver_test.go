@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -79,18 +80,19 @@ type fakeOpener struct {
 	opened  []string
 }
 
-func (o *fakeOpener) Open(_ context.Context, container config.Container) (client.TorrentClient, error) {
-	target := container.EffectiveClient()
-	if container.UsesWatchDir() {
-		target = "watch:" + container.WatchDir
-	}
-	o.opened = append(o.opened, target)
-	if err := o.errs[target]; err != nil {
+func remote(name string) config.Target {
+	return config.QBittorrentTarget{Name: name}
+}
+
+func (o *fakeOpener) Open(_ context.Context, target config.Target) (client.TorrentClient, error) {
+	name := target.(config.QBittorrentTarget).Name
+	o.opened = append(o.opened, name)
+	if err := o.errs[name]; err != nil {
 		return nil, err
 	}
-	tc, ok := o.clients[target]
+	tc, ok := o.clients[name]
 	if !ok {
-		return nil, errors.New("fake opener has no client " + target)
+		return nil, errors.New("fake opener has no client " + name)
 	}
 	return tc, nil
 }
@@ -146,16 +148,16 @@ func testConfig(containers map[string]config.Container) *config.Config {
 	return &config.Config{
 		ApiUser:    "user",
 		ApiKey:     "key",
-		BaseURL:    "https://ptp.example.invalid",
+		BaseURL:    &url.URL{Scheme: "https", Host: "ptp.example.invalid"},
 		Containers: containers,
-		FetchSleep: config.MinFetchSleep,
+		FetchSleep: config.MinFetchSleep * time.Second,
 		Interval:   config.DefaultInterval,
 	}
 }
 
 func newMoviesArchiver(t *testing.T, source *fakePTP, container config.Container, tc client.TorrentClient) *Client {
 	t.Helper()
-	container.Client = "remote"
+	container.Target = remote("remote")
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"remote": tc}}
 	cfg := testConfig(map[string]config.Container{"movies": container})
 	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(source))
@@ -167,7 +169,7 @@ func newMoviesArchiver(t *testing.T, source *fakePTP, container config.Container
 
 func TestNewClientOpensNoTorrentClient(t *testing.T) {
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"alpha": &fakeTorrentClient{}}}
-	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "alpha"}})
+	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Target: remote("alpha")}})
 
 	if _, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(newFakePTP(1024))); err != nil {
 		t.Fatalf("NewClient: %v", err)
@@ -184,8 +186,8 @@ func TestFetchForContainerOpensAndClosesOnlyTheClientOfThatContainer(t *testing.
 		errs:    map[string]error{"bravo": errors.New("connection refused")},
 	}
 	cfg := testConfig(map[string]config.Container{
-		"movies": {Size: "1T", Client: "alpha"},
-		"shows":  {Size: "1T", Client: "bravo"},
+		"movies": {Size: "1T", Target: remote("alpha")},
+		"shows":  {Size: "1T", Target: remote("bravo")},
 	})
 	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
 	if err != nil {
@@ -213,9 +215,9 @@ func TestFetchAllGoesOnPastAContainerWhoseClientIsUnreachable(t *testing.T) {
 		errs:    map[string]error{"alpha": openErr},
 	}
 	cfg := testConfig(map[string]config.Container{
-		"c-shows":  {Size: "1T", Client: "charlie"},
-		"a-movies": {Size: "1T", Client: "alpha"},
-		"b-music":  {Size: "1T", Client: "bravo"},
+		"c-shows":  {Size: "1T", Target: remote("charlie")},
+		"a-movies": {Size: "1T", Target: remote("alpha")},
+		"b-music":  {Size: "1T", Target: remote("bravo")},
 	})
 	source := newFakePTP(1024)
 	clock := &fakeClock{}
@@ -241,7 +243,7 @@ func TestFetchAllGoesOnPastAContainerWhoseClientIsUnreachable(t *testing.T) {
 	if len(bravo.adds) != 1 || len(charlie.adds) != 1 {
 		t.Errorf("adds bravo = %d, charlie = %d; want 1 each", len(bravo.adds), len(charlie.adds))
 	}
-	sleep := time.Duration(config.MinFetchSleep) * time.Second
+	sleep := config.MinFetchSleep * time.Second
 	if want := []time.Duration{sleep, sleep}; !slices.Equal(clock.sleeps, want) {
 		t.Errorf("sleeps between containers = %v, want %v", clock.sleeps, want)
 	}
@@ -250,7 +252,7 @@ func TestFetchAllGoesOnPastAContainerWhoseClientIsUnreachable(t *testing.T) {
 func TestFetchAllIsNoErrorWhenAContainerIsSkipped(t *testing.T) {
 	stalled := &fakeStalledClient{stalled: 3}
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"alpha": stalled}}
-	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "alpha", MaxStalled: 3}})
+	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Target: remote("alpha"), MaxStalled: 3}})
 	source := newFakePTP(1024)
 	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(source), WithClock(&fakeClock{}))
 	if err != nil {
@@ -285,8 +287,8 @@ func TestFetchAllStopsWhenCancelledBetweenContainers(t *testing.T) {
 	alpha := &fakeTorrentClient{}
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"alpha": alpha}}
 	cfg := testConfig(map[string]config.Container{
-		"a-movies": {Size: "1T", Client: "alpha"},
-		"b-shows":  {Size: "1T", Client: "alpha"},
+		"a-movies": {Size: "1T", Target: remote("alpha")},
+		"b-shows":  {Size: "1T", Target: remote("alpha")},
 	})
 	source := newFakePTP(1024)
 	clock := &fakeClock{onSleep: func(int) { cancel() }}
@@ -350,7 +352,7 @@ func TestRunOpensTheClientAgainInTheNextCycleAfterAnOutage(t *testing.T) {
 		clients: map[string]client.TorrentClient{"alpha": alpha},
 		errs:    map[string]error{"alpha": errors.New("connection refused")},
 	}
-	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "alpha"}})
+	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Target: remote("alpha")}})
 	clock := &fakeClock{onSleep: func(sleeps int) {
 		delete(opener.errs, "alpha")
 		if sleeps == 2 {
@@ -386,8 +388,12 @@ func TestNewClientGivesItsLoggerToThePTPSourceAndTheTorrentClient(t *testing.T) 
 		}
 	}))
 	t.Cleanup(srv.Close)
-	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", WatchDir: t.TempDir()}})
-	cfg.BaseURL = srv.URL
+	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Target: config.WatchDirTarget{Path: t.TempDir()}}})
+	baseURL, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("url.Parse: %v", err)
+	}
+	cfg.BaseURL = baseURL
 	var logs bytes.Buffer
 	c, err := NewClient(cfg, "dev", zerolog.New(&logs).With().Str("mode", "fetch").Logger())
 	if err != nil {
@@ -434,7 +440,7 @@ func TestRunWaitsUntilTheNextRunThatItLogs(t *testing.T) {
 	source := newFakePTP(1024)
 	source.onFetch = func() { clock.now = clock.now.Add(cycleLengths[len(source.requests)-1]) }
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"alpha": &fakeTorrentClient{}}}
-	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "alpha"}})
+	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Target: remote("alpha")}})
 	c, err := NewClient(cfg, "dev", zerolog.New(&logs), WithClientOpener(opener), WithPTPSource(source), WithClock(clock))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
@@ -461,52 +467,6 @@ func TestRunWaitsUntilTheNextRunThatItLogs(t *testing.T) {
 	}
 	if !slices.Equal(logged, wokeAt) {
 		t.Errorf("logged next runs = %v, want the times the service woke %v", logged, wokeAt)
-	}
-}
-
-func TestFetchForContainerUsesWatchDirOverClient(t *testing.T) {
-	watch := &fakeTorrentClient{}
-	opener := &fakeOpener{clients: map[string]client.TorrentClient{"watch:/watch": watch}}
-	cfg := testConfig(map[string]config.Container{
-		"both": {Size: "5T", Client: "qbit-local", WatchDir: "/watch"},
-	})
-
-	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	if len(opener.opened) != 0 {
-		t.Fatalf("NewClient opened %v, want nothing before a fetch", opener.opened)
-	}
-
-	if err := c.FetchForContainer(t.Context(), "both"); err != nil {
-		t.Fatalf("FetchForContainer: %v", err)
-	}
-	if want := []string{"watch:/watch"}; !slices.Equal(opener.opened, want) {
-		t.Errorf("opened clients = %v, want %v", opener.opened, want)
-	}
-	if len(watch.adds) != 1 || watch.adds[0].opts.TorrentID != "42" {
-		t.Errorf("watch directory adds = %+v, want torrent 42", watch.adds)
-	}
-	if watch.closeCalls != 1 {
-		t.Errorf("watch directory client closed %d times, want 1", watch.closeCalls)
-	}
-}
-
-func TestNewClientRefusesABadBaseURLBeforeOpeningAClient(t *testing.T) {
-	for _, baseURL := range []string{"", "ptp.example.invalid", "ftp://ptp.example.invalid", "https://", "https://ptp.example.invalid:port"} {
-		t.Run(baseURL, func(t *testing.T) {
-			opener := &fakeOpener{clients: map[string]client.TorrentClient{"remote": &fakeTorrentClient{}}}
-			cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "remote"}})
-			cfg.BaseURL = baseURL
-
-			if _, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener)); err == nil {
-				t.Fatal("NewClient succeeded, want an error for the base URL")
-			}
-			if len(opener.opened) != 0 {
-				t.Errorf("opened clients = %v, want none before the base URL is accepted", opener.opened)
-			}
-		})
 	}
 }
 

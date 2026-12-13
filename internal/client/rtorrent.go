@@ -15,7 +15,7 @@ type RTorrentClient struct {
 	log    zerolog.Logger
 }
 
-func NewRTorrentClient(ctx context.Context, cfg config.RTorrConfig, logger zerolog.Logger) (*RTorrentClient, error) {
+func NewRTorrentClient(ctx context.Context, cfg config.RTorrentTarget, logger zerolog.Logger) (*RTorrentClient, error) {
 	rt := rtorrent.NewClient(rtorrent.Config{
 		Addr:      cfg.URL,
 		BasicUser: cfg.BasicUser,

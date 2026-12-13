@@ -18,7 +18,7 @@ import (
 )
 
 type ClientOpener interface {
-	Open(ctx context.Context, container config.Container) (client.TorrentClient, error)
+	Open(ctx context.Context, target config.Target) (client.TorrentClient, error)
 }
 
 type PTPSource interface {
@@ -88,7 +88,7 @@ func NewClient(cfg *config.Config, ver string, logger zerolog.Logger, opts ...Op
 	}
 	opener := options.opener
 	if opener == nil {
-		opener = client.NewOpener(cfg, logger)
+		opener = client.NewOpener(logger)
 	}
 
 	logger.Info().
@@ -98,7 +98,7 @@ func NewClient(cfg *config.Config, ver string, logger zerolog.Logger, opts ...Op
 
 	source := options.source
 	if source == nil {
-		ptpSource, err := ptp.New(cfg.BaseURL, cfg.ApiUser, cfg.ApiKey, ptp.WithLogger(logger))
+		ptpSource, err := ptp.New(cfg.BaseURL.String(), cfg.ApiUser, cfg.ApiKey, ptp.WithLogger(logger))
 		if err != nil {
 			return nil, err
 		}
@@ -120,12 +120,7 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 		return fmt.Errorf("container %s not found", name)
 	}
 
-	if !container.UsesWatchDir() && container.EffectiveClient() == "" {
-		c.log.Error().Str("container", name).Msg("container must specify either watchDir or client")
-		return fmt.Errorf("container %s must specify either watchDir or client", name)
-	}
-
-	torrentClient, err := c.opener.Open(ctx, container)
+	torrentClient, err := c.opener.Open(ctx, container.Target)
 	if err != nil {
 		c.log.Error().Err(err).Str("container", name).Msg("failed to open the torrent client of the container")
 		return err
@@ -245,7 +240,7 @@ func (c *Client) FetchForContainer(ctx context.Context, name string) error {
 	opts := client.AddOptions{
 		Category:  container.Category,
 		Tags:      container.Tags,
-		Paused:    container.StartPaused || container.AddPaused,
+		Paused:    container.StartPaused,
 		TorrentID: fetched.ID,
 	}
 
@@ -285,9 +280,9 @@ func (c *Client) FetchAll(ctx context.Context) error {
 	for i, name := range containers {
 		if i > 0 {
 			c.log.Debug().
-				Int("seconds", c.cfg.FetchSleep).
+				Int("seconds", int(c.cfg.FetchSleep/time.Second)).
 				Msg("sleeping between container fetches")
-			_ = c.clock.Sleep(ctx, time.Duration(c.cfg.FetchSleep)*time.Second)
+			_ = c.clock.Sleep(ctx, c.cfg.FetchSleep)
 		}
 		if err := ctx.Err(); err != nil {
 			stopped = fmt.Errorf("stopped before container %s: %w", name, err)
