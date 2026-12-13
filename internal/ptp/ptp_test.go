@@ -1,4 +1,4 @@
-package archiver
+package ptp
 
 import (
 	"bytes"
@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,8 +16,6 @@ import (
 	"time"
 
 	"github.com/zeebo/bencode"
-
-	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
 func mustEncodeBencode(t *testing.T, v any) []byte {
@@ -30,23 +27,19 @@ func mustEncodeBencode(t *testing.T, v any) []byte {
 	return b
 }
 
-func newTestArchiverConfig(baseURL string) *config.Config {
-	return &config.Config{
-		ApiUser: "test-user",
-		ApiKey:  "test-key",
-		BaseURL: baseURL,
-		Containers: map[string]config.Container{
-			"movies": {
-				Size:       "5T",
-				MaxStalled: 3,
-			},
-		},
-		FetchSleep: config.MinFetchSleep,
-		Interval:   config.DefaultInterval,
+var moviesRequest = FetchRequest{ContainerName: "movies", ContainerSize: "5T", MaxStalled: 3}
+
+func TestNewRefusesABaseURLThatIsNotAnHTTPURL(t *testing.T) {
+	for _, baseURL := range []string{"", "   ", "ptp.example.invalid", "ftp://ptp.example.invalid", "https://", "https://ptp.example.invalid:port"} {
+		t.Run(baseURL, func(t *testing.T) {
+			if _, err := New(baseURL, "test-user", "test-key"); err == nil {
+				t.Fatal("New succeeded, want an error for the base URL")
+			}
+		})
 	}
 }
 
-func TestFetchTorrentValidSingleAndMultiFile(t *testing.T) {
+func TestFetchValidSingleAndMultiFile(t *testing.T) {
 	t.Run("single-file torrent", func(t *testing.T) {
 		wantBytes := mustEncodeBencode(t, map[string]any{
 			"info": map[string]any{
@@ -92,15 +85,14 @@ func TestFetchTorrentValidSingleAndMultiFile(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(srv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		got, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		got, err := c.Fetch(t.Context(), moviesRequest)
 		if err != nil {
-			t.Fatalf("FetchTorrent: %v", err)
+			t.Fatalf("Fetch: %v", err)
 		}
 		if got.ID != "12345" {
 			t.Errorf("ID = %q, want 12345", got.ID)
@@ -141,15 +133,14 @@ func TestFetchTorrentValidSingleAndMultiFile(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(srv.Client()))
+		c, err := New(srv.URL, "test-user", "test-key", WithHTTPClient(srv.Client()))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		got, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		got, err := c.Fetch(t.Context(), moviesRequest)
 		if err != nil {
-			t.Fatalf("FetchTorrent: %v", err)
+			t.Fatalf("Fetch: %v", err)
 		}
 		if got.ID != "67890" {
 			t.Errorf("ID = %q, want 67890", got.ID)
@@ -166,7 +157,7 @@ func TestFetchTorrentValidSingleAndMultiFile(t *testing.T) {
 	})
 }
 
-func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
+func TestFetchTimeoutsAndContextCancellation(t *testing.T) {
 	t.Run("default timeout cancels hanging request at 60s", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			hc := &http.Client{
@@ -176,17 +167,16 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 				}),
 			}
 
-			cfg := newTestArchiverConfig("https://ptp.test")
-			c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+			c, err := New("https://ptp.test", "test-user", "test-key", WithHTTPClient(hc))
 			if err != nil {
-				t.Fatalf("NewClient: %v", err)
+				t.Fatalf("New: %v", err)
 			}
 
 			start := time.Now()
-			_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+			_, err = c.Fetch(t.Context(), moviesRequest)
 			elapsed := time.Since(start)
 			if err == nil {
-				t.Fatal("FetchTorrent succeeded on hanging request, want 60s timeout error")
+				t.Fatal("Fetch succeeded on hanging request, want 60s timeout error")
 			}
 			if elapsed != 60*time.Second {
 				t.Fatalf("default timeout elapsed = %v, want 60s", elapsed)
@@ -201,18 +191,17 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		injected := &http.Client{Timeout: 40 * time.Millisecond}
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(injected))
+		c, err := New(srv.URL, "test-user", "test-key", WithHTTPClient(injected))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchTorrent succeeded on hanging archive.php, want timeout error")
+			t.Fatal("Fetch succeeded on hanging archive.php, want timeout error")
 		}
 		if injected.CheckRedirect != nil {
-			t.Error("NewClient mutated caller's http.Client CheckRedirect")
+			t.Error("New mutated caller's http.Client CheckRedirect")
 		}
 	})
 
@@ -230,15 +219,14 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(&http.Client{Timeout: 40 * time.Millisecond}))
+		c, err := New(srv.URL, "test-user", "test-key", WithHTTPClient(&http.Client{Timeout: 40 * time.Millisecond}))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchTorrent succeeded on hanging torrents.php, want timeout error")
+			t.Fatal("Fetch succeeded on hanging torrents.php, want timeout error")
 		}
 	})
 
@@ -250,16 +238,15 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(srv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
 		ctx, cancel := context.WithCancel(t.Context())
 		errCh := make(chan error, 1)
 		go func() {
-			_, err := c.FetchTorrent(ctx, "movies", cfg.Containers["movies"])
+			_, err := c.Fetch(ctx, moviesRequest)
 			errCh <- err
 		}()
 
@@ -268,7 +255,7 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 
 		err = <-errCh
 		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("FetchTorrent error = %v, want context.Canceled", err)
+			t.Fatalf("Fetch error = %v, want context.Canceled", err)
 		}
 	})
 
@@ -279,18 +266,17 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(srv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		_, err = c.FetchTorrent(ctx, "movies", cfg.Containers["movies"])
+		_, err = c.Fetch(ctx, moviesRequest)
 		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("FetchTorrent error = %v, want context.Canceled", err)
+			t.Fatalf("Fetch error = %v, want context.Canceled", err)
 		}
 		if got := hits.Load(); got != 0 {
 			t.Errorf("server received %d requests for canceled context, want 0", got)
@@ -298,7 +284,7 @@ func TestFetchTorrentTimeoutsAndContextCancellation(t *testing.T) {
 	})
 }
 
-func TestFetchTorrentRedirectPolicy(t *testing.T) {
+func TestFetchRedirectPolicy(t *testing.T) {
 	validTorrent := mustEncodeBencode(t, map[string]any{
 		"info": map[string]any{
 			"name":   "Redirect.Movie.mkv",
@@ -333,15 +319,14 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(srv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		got, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		got, err := c.Fetch(t.Context(), moviesRequest)
 		if err != nil {
-			t.Fatalf("FetchTorrent: %v", err)
+			t.Fatalf("Fetch: %v", err)
 		}
 		if got.ID != "77" || got.TotalSize != 2048 {
 			t.Errorf("got = %+v, want ID=77 TotalSize=2048", got)
@@ -364,14 +349,13 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		}))
 		t.Cleanup(ptpSrv.Close)
 
-		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(ptpSrv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err == nil {
-			t.Fatal("FetchTorrent followed cross-port redirect, want error")
+		if _, err := c.Fetch(t.Context(), moviesRequest); err == nil {
+			t.Fatal("Fetch followed cross-port redirect, want error")
 		}
 		if got := thirdPartyHits.Load(); got != 0 {
 			t.Fatalf("third-party server received %d requests, want 0", got)
@@ -384,15 +368,14 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		}))
 		t.Cleanup(ptpSrv.Close)
 
-		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(ptpSrv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchTorrent followed cross-host redirect, want error")
+			t.Fatal("Fetch followed cross-host redirect, want error")
 		}
 		if !strings.Contains(err.Error(), "redirect") {
 			t.Errorf("error = %q, want mention of redirect", err)
@@ -420,14 +403,13 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		}))
 		t.Cleanup(ptpSrv.Close)
 
-		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(ptpSrv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err == nil {
-			t.Fatal("FetchTorrent followed cross-host redirect on torrents.php, want error")
+		if _, err := c.Fetch(t.Context(), moviesRequest); err == nil {
+			t.Fatal("Fetch followed cross-host redirect on torrents.php, want error")
 		}
 		if got := thirdPartyHits.Load(); got != 0 {
 			t.Fatalf("third-party server received %d requests, want 0", got)
@@ -447,15 +429,14 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		}))
 		t.Cleanup(tlsSrv.Close)
 
-		cfg := newTestArchiverConfig(tlsSrv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(tlsSrv.Client()))
+		c, err := New(tlsSrv.URL, "test-user", "test-key", WithHTTPClient(tlsSrv.Client()))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchTorrent followed HTTPS-to-HTTP downgrade, want error")
+			t.Fatal("Fetch followed HTTPS-to-HTTP downgrade, want error")
 		}
 		if !strings.Contains(strings.ToLower(err.Error()), "downgrade") {
 			t.Errorf("error = %q, want mention of downgrade", err)
@@ -473,15 +454,14 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		}))
 		t.Cleanup(tlsSrv.Close)
 
-		cfg := newTestArchiverConfig(tlsSrv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(tlsSrv.Client()))
+		c, err := New(tlsSrv.URL, "test-user", "test-key", WithHTTPClient(tlsSrv.Client()))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchTorrent followed same-host HTTPS downgrade, want error")
+			t.Fatal("Fetch followed same-host HTTPS downgrade, want error")
 		}
 		if !strings.Contains(strings.ToLower(err.Error()), "downgrade") {
 			t.Errorf("error = %q, want mention of downgrade", err)
@@ -507,14 +487,13 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		}))
 		t.Cleanup(ptpSrv.Close)
 
-		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(ptpSrv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err == nil {
-			t.Fatal("FetchTorrent followed second-hop cross-host redirect, want error")
+		if _, err := c.Fetch(t.Context(), moviesRequest); err == nil {
+			t.Fatal("Fetch followed second-hop cross-host redirect, want error")
 		}
 		if got := thirdPartyHits.Load(); got != 0 {
 			t.Fatalf("third-party server received %d requests, want 0", got)
@@ -527,14 +506,13 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 		}))
 		t.Cleanup(ptpSrv.Close)
 
-		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(ptpSrv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err == nil {
-			t.Fatal("FetchTorrent succeeded on redirect loop, want error")
+		if _, err := c.Fetch(t.Context(), moviesRequest); err == nil {
+			t.Fatal("Fetch succeeded on redirect loop, want error")
 		}
 	})
 
@@ -554,15 +532,14 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 				return nil
 			},
 		}
-		cfg := newTestArchiverConfig(ptpSrv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(injected))
+		c, err := New(ptpSrv.URL, "test-user", "test-key", WithHTTPClient(injected))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchTorrent succeeded on redirect loop with permissive CheckRedirect, want error")
+			t.Fatal("Fetch succeeded on redirect loop with permissive CheckRedirect, want error")
 		}
 		if !strings.Contains(err.Error(), "stopped after 10 redirects") {
 			t.Errorf("error = %q, want stopped after 10 redirects", err)
@@ -612,14 +589,13 @@ func TestFetchTorrentRedirectPolicy(t *testing.T) {
 			}),
 		}
 
-		cfg := newTestArchiverConfig("http://ptp.test")
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+		c, err := New("http://ptp.test", "test-user", "test-key", WithHTTPClient(hc))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err == nil {
-			t.Fatal("FetchTorrent followed redirect to https://ptp.test:80 after upgrading to 443, want error")
+		if _, err := c.Fetch(t.Context(), moviesRequest); err == nil {
+			t.Fatal("Fetch followed redirect to https://ptp.test:80 after upgrading to 443, want error")
 		}
 		if got := port80HTTPSHits.Load(); got != 0 {
 			t.Errorf("https://ptp.test:80 received %d hits, want 0", got)
@@ -643,7 +619,7 @@ func (t *trackingReadCloser) Close() error {
 	return t.ReadCloser.Close()
 }
 
-func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
+func TestFetchStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 	validTorrent := mustEncodeBencode(t, map[string]any{
 		"info": map[string]any{
 			"name":   "Valid.Movie.mkv",
@@ -668,31 +644,20 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		watchDir := t.TempDir()
-		cfg := newTestArchiverConfig(srv.URL)
-		cfg.Containers["movies"] = config.Container{Size: "5T", WatchDir: watchDir}
-
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(srv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		err = c.FetchForContainer(t.Context(), "movies")
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchForContainer succeeded on archive.php HTTP 503, want error")
+			t.Fatal("Fetch succeeded on archive.php HTTP 503, want error")
 		}
 		if !strings.Contains(err.Error(), "503") {
 			t.Errorf("error = %q, want HTTP 503 status", err)
 		}
 		if got := downloadHits.Load(); got != 0 {
 			t.Errorf("torrents.php received %d hits after archive.php 503, want 0", got)
-		}
-		entries, err := os.ReadDir(watchDir)
-		if err != nil {
-			t.Fatalf("ReadDir: %v", err)
-		}
-		if len(entries) != 0 {
-			t.Errorf("watchDir has %d files after archive.php 503, want 0", len(entries))
 		}
 	})
 
@@ -711,28 +676,17 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		watchDir := t.TempDir()
-		cfg := newTestArchiverConfig(srv.URL)
-		cfg.Containers["movies"] = config.Container{Size: "5T", WatchDir: watchDir}
-
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(srv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		err = c.FetchForContainer(t.Context(), "movies")
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchForContainer succeeded on torrents.php HTTP 502, want error")
+			t.Fatal("Fetch succeeded on torrents.php HTTP 502, want error")
 		}
 		if !strings.Contains(err.Error(), "502") {
 			t.Errorf("error = %q, want HTTP 502 status", err)
-		}
-		entries, err := os.ReadDir(watchDir)
-		if err != nil {
-			t.Fatalf("ReadDir: %v", err)
-		}
-		if len(entries) != 0 {
-			t.Errorf("watchDir has %d files after torrents.php 502, want 0", len(entries))
 		}
 	})
 
@@ -770,14 +724,13 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 			}),
 		}
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+		c, err := New(srv.URL, "test-user", "test-key", WithHTTPClient(hc))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err != nil {
-			t.Fatalf("FetchTorrent: %v", err)
+		if _, err := c.Fetch(t.Context(), moviesRequest); err != nil {
+			t.Fatalf("Fetch: %v", err)
 		}
 		if !closedBeforeDownload.Load() {
 			t.Fatal("archive.php response body was still open when torrents.php request started")
@@ -801,15 +754,14 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(srv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchTorrent succeeded on oversized archive.php response, want error")
+			t.Fatal("Fetch succeeded on oversized archive.php response, want error")
 		}
 		if !strings.Contains(err.Error(), "exceeds maximum") {
 			t.Errorf("error = %q, want size limit error", err)
@@ -839,15 +791,14 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(srv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+		_, err = c.Fetch(t.Context(), moviesRequest)
 		if err == nil {
-			t.Fatal("FetchTorrent succeeded on oversized torrents.php response, want error")
+			t.Fatal("Fetch succeeded on oversized torrents.php response, want error")
 		}
 		if !strings.Contains(err.Error(), "exceeds maximum") {
 			t.Errorf("error = %q, want size limit error", err)
@@ -855,7 +806,7 @@ func TestFetchTorrentStatusChecksBodyCloseAndBoundedReads(t *testing.T) {
 	})
 }
 
-func TestFetchTorrentArchiveResponseValidation(t *testing.T) {
+func TestFetchArchiveResponseValidation(t *testing.T) {
 	cases := []struct {
 		name        string
 		archiveBody string
@@ -915,15 +866,14 @@ func TestFetchTorrentArchiveResponseValidation(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			cfg := newTestArchiverConfig(srv.URL)
-			c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+			c, err := New(srv.URL, "test-user", "test-key")
 			if err != nil {
-				t.Fatalf("NewClient: %v", err)
+				t.Fatalf("New: %v", err)
 			}
 
-			_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+			_, err = c.Fetch(t.Context(), moviesRequest)
 			if err == nil {
-				t.Fatalf("FetchTorrent succeeded, want error containing %q", tc.wantErrSub)
+				t.Fatalf("Fetch succeeded, want error containing %q", tc.wantErrSub)
 			}
 			if !strings.Contains(err.Error(), tc.wantErrSub) {
 				t.Errorf("error = %q, want substring %q", err, tc.wantErrSub)
@@ -935,7 +885,7 @@ func TestFetchTorrentArchiveResponseValidation(t *testing.T) {
 	}
 }
 
-func TestFetchTorrentPayloadValidation(t *testing.T) {
+func TestFetchPayloadValidation(t *testing.T) {
 	validSingle := mustEncodeBencode(t, map[string]any{
 		"info": map[string]any{
 			"name":   "Good.Movie.mkv",
@@ -1074,24 +1024,13 @@ func TestFetchTorrentPayloadValidation(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			watchDir := t.TempDir()
-			cfg := newTestArchiverConfig(srv.URL)
-			cfg.Containers["movies"] = config.Container{Size: "5T", WatchDir: watchDir}
-
-			c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+			c, err := New(srv.URL, "test-user", "test-key")
 			if err != nil {
-				t.Fatalf("NewClient: %v", err)
+				t.Fatalf("New: %v", err)
 			}
 
-			if err := c.FetchForContainer(t.Context(), "movies"); err == nil {
-				t.Fatalf("FetchForContainer succeeded for invalid torrent (%s), want error", tc.name)
-			}
-			entries, err := os.ReadDir(watchDir)
-			if err != nil {
-				t.Fatalf("ReadDir: %v", err)
-			}
-			if len(entries) != 0 {
-				t.Errorf("watchDir has %d files after invalid torrent, want 0", len(entries))
+			if _, err := c.Fetch(t.Context(), moviesRequest); err == nil {
+				t.Fatalf("Fetch succeeded for invalid torrent (%s), want error", tc.name)
 			}
 		})
 	}
@@ -1161,15 +1100,14 @@ func TestFetchTorrentPayloadValidation(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			cfg := newTestArchiverConfig(srv.URL)
-			c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+			c, err := New(srv.URL, "test-user", "test-key")
 			if err != nil {
-				t.Fatalf("NewClient: %v", err)
+				t.Fatalf("New: %v", err)
 			}
 
-			got, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+			got, err := c.Fetch(t.Context(), moviesRequest)
 			if err != nil {
-				t.Fatalf("FetchTorrent: %v", err)
+				t.Fatalf("Fetch: %v", err)
 			}
 			if got.ID != "101" || got.Name != tc.wantName || got.TotalSize != tc.wantTotal {
 				t.Errorf("got = {ID:%q Name:%q TotalSize:%d}, want {ID:101 Name:%q TotalSize:%d}", got.ID, got.Name, got.TotalSize, tc.wantName, tc.wantTotal)
@@ -1203,7 +1141,7 @@ func FuzzParseTorrentMetadata(f *testing.F) {
 	})
 }
 
-func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
+func TestFetchAdditionalHardeningCases(t *testing.T) {
 	validTorrent := mustEncodeBencode(t, map[string]any{
 		"info": map[string]any{
 			"name":   "Boundary.Movie.mkv",
@@ -1234,19 +1172,18 @@ func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown")
+		c, err := New(srv.URL, "test-user", "test-key")
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err != nil {
-			t.Fatalf("FetchTorrent at exact limit failed: %v", err)
+		if _, err := c.Fetch(t.Context(), moviesRequest); err != nil {
+			t.Fatalf("Fetch at exact limit failed: %v", err)
 		}
 
 		serveOver.Store(true)
-		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err == nil {
-			t.Fatal("FetchTorrent at limit+1 succeeded, want error")
+		if _, err := c.Fetch(t.Context(), moviesRequest); err == nil {
+			t.Fatal("Fetch at limit+1 succeeded, want error")
 		}
 	})
 
@@ -1276,14 +1213,13 @@ func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
 			}),
 		}
 
-		cfg := newTestArchiverConfig("https://ptp.test")
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+		c, err := New("https://ptp.test", "test-user", "test-key", WithHTTPClient(hc))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
-		if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err == nil {
-			t.Fatal("FetchTorrent succeeded with oversized Content-Length, want error")
+		if _, err := c.Fetch(t.Context(), moviesRequest); err == nil {
+			t.Fatal("Fetch succeeded with oversized Content-Length, want error")
 		}
 		if bodyRead.Load() {
 			t.Error("expected oversized Content-Length response to be rejected before reading body")
@@ -1313,15 +1249,14 @@ func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
 			}),
 		}
 
-		cfg := newTestArchiverConfig(srv.URL)
-		c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+		c, err := New(srv.URL, "test-user", "test-key", WithHTTPClient(hc))
 		if err != nil {
-			t.Fatalf("NewClient: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
 		for range 2 {
-			if _, err := c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"]); err != nil {
-				t.Fatalf("FetchTorrent: %v", err)
+			if _, err := c.Fetch(t.Context(), moviesRequest); err != nil {
+				t.Fatalf("Fetch: %v", err)
 			}
 		}
 		if got := roundTrips.Load(); got != 4 {
@@ -1329,7 +1264,7 @@ func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
 		}
 	})
 
-	t.Run("redirect scheme and port policy through FetchTorrent", func(t *testing.T) {
+	t.Run("redirect scheme and port policy through Fetch", func(t *testing.T) {
 		cases := []struct {
 			name    string
 			origin  string
@@ -1385,15 +1320,14 @@ func TestFetchTorrentAdditionalHardeningCases(t *testing.T) {
 					}),
 				}
 
-				cfg := newTestArchiverConfig(tc.origin)
-				c, err := NewClient(t.Context(), cfg, "dev", "none", "unknown", WithHTTPClient(hc))
+				c, err := New(tc.origin, "test-user", "test-key", WithHTTPClient(hc))
 				if err != nil {
-					t.Fatalf("NewClient: %v", err)
+					t.Fatalf("New: %v", err)
 				}
 
-				_, err = c.FetchTorrent(t.Context(), "movies", cfg.Containers["movies"])
+				_, err = c.Fetch(t.Context(), moviesRequest)
 				if (err != nil) != tc.wantErr {
-					t.Errorf("FetchTorrent(%s -> %s) err = %v, wantErr = %v", tc.origin, tc.target, err, tc.wantErr)
+					t.Errorf("Fetch(%s -> %s) err = %v, wantErr = %v", tc.origin, tc.target, err, tc.wantErr)
 				}
 				if tc.wantErr && targetHits.Load() != 0 {
 					t.Errorf("blocked redirect target received %d hits, want 0", targetHits.Load())

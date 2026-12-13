@@ -1,4 +1,4 @@
-package archiver
+package ptp
 
 import (
 	"cmp"
@@ -17,17 +17,23 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/docker/go-units"
+	"github.com/rs/zerolog/log"
 	"github.com/zeebo/bencode"
-
-	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
 const (
+	ServerVersion           = "0.10.0"
 	DefaultHTTPTimeout      = 60 * time.Second
 	maxHTTPRedirects        = 10
 	maxArchiveResponseBytes = 1 << 20
 	maxTorrentBytes         = 32 << 20
 )
+
+type FetchRequest struct {
+	ContainerName string
+	ContainerSize string
+	MaxStalled    int
+}
 
 type FetchedTorrent struct {
 	ID        string
@@ -60,7 +66,45 @@ type torrentFile struct {
 	Path   []string `bencode:"path"`
 }
 
-func newPTPHTTPClient(base *http.Client) *http.Client {
+type Source struct {
+	baseURL    *url.URL
+	apiUser    string
+	apiKey     string
+	httpClient *http.Client
+}
+
+type Option func(*sourceOptions)
+
+type sourceOptions struct {
+	httpClient *http.Client
+}
+
+func WithHTTPClient(hc *http.Client) Option {
+	return func(o *sourceOptions) {
+		o.httpClient = hc
+	}
+}
+
+func New(baseURL, apiUser, apiKey string, opts ...Option) (*Source, error) {
+	var options sourceOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
+	parsed, err := parseBaseURL(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	return &Source{
+		baseURL:    parsed,
+		apiUser:    apiUser,
+		apiKey:     apiKey,
+		httpClient: newHTTPClient(options.httpClient),
+	}, nil
+}
+
+func newHTTPClient(base *http.Client) *http.Client {
 	var hc http.Client
 	var baseCheckRedirect func(*http.Request, []*http.Request) error
 	if base != nil {
@@ -132,7 +176,7 @@ func effectivePort(u *url.URL) string {
 	}
 }
 
-func parsePTPBaseURL(raw string) (*url.URL, error) {
+func parseBaseURL(raw string) (*url.URL, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return nil, errors.New("PTP base URL must not be empty")
@@ -172,15 +216,15 @@ func isTimeoutError(err error) bool {
 	return ok && netErr.Timeout()
 }
 
-func (c *Client) getPTP(ctx context.Context, endpoint *url.URL, maxBytes int64) ([]byte, error) {
+func (s *Source) get(ctx context.Context, endpoint *url.URL, maxBytes int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	req.Header.Set("ApiUser", c.cfg.ApiUser)
-	req.Header.Set("ApiKey", c.cfg.ApiKey)
+	req.Header.Set("ApiUser", s.apiUser)
+	req.Header.Set("ApiKey", s.apiKey)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -198,18 +242,13 @@ func (c *Client) getPTP(ctx context.Context, endpoint *url.URL, maxBytes int64) 
 	return body, nil
 }
 
-func (c *Client) FetchTorrent(ctx context.Context, name string, container config.Container) (FetchedTorrent, error) {
-	baseURL, err := parsePTPBaseURL(c.cfg.BaseURL)
+func (s *Source) Fetch(ctx context.Context, request FetchRequest) (FetchedTorrent, error) {
+	fetchResp, err := s.fetchArchiveAssignment(ctx, request)
 	if err != nil {
 		return FetchedTorrent{}, err
 	}
 
-	fetchResp, err := c.fetchArchiveAssignment(ctx, baseURL, name, container)
-	if err != nil {
-		return FetchedTorrent{}, err
-	}
-
-	torrentData, err := c.downloadTorrent(ctx, baseURL, fetchResp.TorrentID)
+	torrentData, err := s.downloadTorrent(ctx, fetchResp.TorrentID)
 	if err != nil {
 		return FetchedTorrent{}, err
 	}
@@ -219,7 +258,7 @@ func (c *Client) FetchTorrent(ctx context.Context, name string, container config
 		return FetchedTorrent{}, fmt.Errorf("invalid torrent payload for %s: %w", fetchResp.TorrentID, err)
 	}
 
-	c.log.Info().
+	log.Info().
 		Str("status", fetchResp.Status).
 		Interface("containerID", fetchResp.ContainerID).
 		Str("torrentID", fetchResp.TorrentID).
@@ -284,21 +323,21 @@ func parseTorrentMetadata(data []byte) (string, int64, error) {
 	return meta.Info.Name, totalSize, nil
 }
 
-func (c *Client) fetchArchiveAssignment(ctx context.Context, baseURL *url.URL, name string, container config.Container) (archiveResponse, error) {
-	archiveURL := baseURL.JoinPath("archive.php")
+func (s *Source) fetchArchiveAssignment(ctx context.Context, request FetchRequest) (archiveResponse, error) {
+	archiveURL := s.baseURL.JoinPath("archive.php")
 	q := archiveURL.Query()
 	q.Set("action", "fetch")
-	q.Set("ContainerName", name)
-	q.Set("ContainerSize", container.Size)
-	q.Set("MaxStalled", strconv.Itoa(container.MaxStalled))
+	q.Set("ContainerName", request.ContainerName)
+	q.Set("ContainerSize", request.ContainerSize)
+	q.Set("MaxStalled", strconv.Itoa(request.MaxStalled))
 	archiveURL.RawQuery = q.Encode()
 
-	body, err := c.getPTP(ctx, archiveURL, maxArchiveResponseBytes)
+	body, err := s.get(ctx, archiveURL, maxArchiveResponseBytes)
 	if err != nil {
 		if isTimeoutError(err) {
-			c.log.Warn().
+			log.Warn().
 				Err(err).
-				Str("container", name).
+				Str("container", request.ContainerName).
 				Msg("PTP archive request timed out; outcome unknown and a torrent may have been assigned on PTP")
 		}
 		return archiveResponse{}, fmt.Errorf("fetch archive assignment from PTP: %w", err)
@@ -309,7 +348,7 @@ func (c *Client) fetchArchiveAssignment(ctx context.Context, baseURL *url.URL, n
 		return archiveResponse{}, fmt.Errorf("decode fetch response: %w", err)
 	}
 
-	c.checkScriptVersion(fetchResp.ScriptVersion)
+	checkScriptVersion(fetchResp.ScriptVersion)
 
 	if fetchResp.Status != "Ok" {
 		errorMsg := cmp.Or(fetchResp.Error, fetchResp.Message, "unknown error")
@@ -324,14 +363,14 @@ func (c *Client) fetchArchiveAssignment(ctx context.Context, baseURL *url.URL, n
 	return fetchResp, nil
 }
 
-func (c *Client) downloadTorrent(ctx context.Context, baseURL *url.URL, torrentID string) ([]byte, error) {
-	downloadURL := baseURL.JoinPath("torrents.php")
+func (s *Source) downloadTorrent(ctx context.Context, torrentID string) ([]byte, error) {
+	downloadURL := s.baseURL.JoinPath("torrents.php")
 	dq := downloadURL.Query()
 	dq.Set("action", "download")
 	dq.Set("id", torrentID)
 	downloadURL.RawQuery = dq.Encode()
 
-	torrentData, err := c.getPTP(ctx, downloadURL, maxTorrentBytes)
+	torrentData, err := s.get(ctx, downloadURL, maxTorrentBytes)
 	if err != nil {
 		return nil, fmt.Errorf("download torrent %s from PTP: %w", torrentID, err)
 	}
@@ -339,7 +378,7 @@ func (c *Client) downloadTorrent(ctx context.Context, baseURL *url.URL, torrentI
 	return torrentData, nil
 }
 
-func (c *Client) checkScriptVersion(scriptVersion string) {
+func checkScriptVersion(scriptVersion string) {
 	if scriptVersion == "" {
 		return
 	}
@@ -351,18 +390,18 @@ func (c *Client) checkScriptVersion(scriptVersion string) {
 
 	serverVer, err := semver.NewVersion(serverVerStr)
 	if err != nil {
-		c.log.Warn().Err(err).Str("version", serverVerStr).Msg("invalid server version format")
+		log.Warn().Err(err).Str("version", serverVerStr).Msg("invalid server version format")
 		return
 	}
 
-	currentVer, err := semver.NewVersion(serverVersion)
+	currentVer, err := semver.NewVersion(ServerVersion)
 	if err != nil {
-		c.log.Warn().Err(err).Str("version", serverVersion).Msg("invalid current version format")
+		log.Warn().Err(err).Str("version", ServerVersion).Msg("invalid current version format")
 		return
 	}
 
 	if serverVer.GreaterThan(currentVer) {
-		c.log.Warn().
+		log.Warn().
 			Str("currentVersion", currentVer.String()).
 			Str("pythonVersion", serverVer.String()).
 			Msg("newer version of the official Python script is available - check for important changes")
