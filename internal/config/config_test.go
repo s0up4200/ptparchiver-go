@@ -764,6 +764,12 @@ func TestInitFileSampleOffersNoBasicAuthForDeluge(t *testing.T) {
 		t.Fatalf("ReadFile: %v", err)
 	}
 
+	_, delugeNotes, found := strings.Cut(string(raw), "# For Deluge:")
+	delugeNotes, _, _ = strings.Cut(delugeNotes, "# For watch directories:")
+	if !found || strings.Contains(strings.ToLower(delugeNotes), "basic auth") {
+		t.Errorf("the notes on Deluge in the sample are %q, want notes that offer no basic auth", delugeNotes)
+	}
+
 	var sample struct {
 		Deluge map[string]map[string]any `yaml:"deluge"`
 	}
