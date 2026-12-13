@@ -37,8 +37,8 @@ type qbittorrentClient struct {
 func QBittorrent(t testing.TB, version string) Client {
 	t.Helper()
 	service := "qbittorrent-" + version
-	client := &qbittorrentClient{t: t, qbittorrentAPI: openQBittorrent(t, service)}
 	containers.logsOnFailure(t, service)
+	client := &qbittorrentClient{t: t, qbittorrentAPI: openQBittorrent(t, service)}
 	t.Cleanup(func() {
 		if err := client.api.DeleteTorrentsCtx(context.Background(), []string{"all"}, true); err != nil {
 			t.Errorf("remove the torrents from %s: %v", service, err)
