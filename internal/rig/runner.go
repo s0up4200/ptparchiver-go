@@ -3,7 +3,9 @@ package rig
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -204,6 +206,9 @@ func (b *syncBuffer) String() string {
 
 func resolveBinary() (string, error) {
 	if existing := os.Getenv(BinaryEnv); existing != "" {
+		if !testCountIsSet() {
+			return "", fmt.Errorf("%s needs go test -count=1, because go test cannot see a replaced binary and would show a cached result", BinaryEnv)
+		}
 		path, err := filepath.Abs(existing)
 		if err != nil {
 			return "", err
@@ -219,6 +224,9 @@ func resolveBinary() (string, error) {
 
 	moduleRoot, err := findModuleRoot()
 	if err != nil {
+		return "", err
+	}
+	if err := invalidateTestCacheWhenSourcesChange(moduleRoot); err != nil {
 		return "", err
 	}
 	dir, err := os.MkdirTemp("", "ptparchiver-rig-")
@@ -241,6 +249,26 @@ func resolveBinary() (string, error) {
 		return "", fmt.Errorf("build ptparchiver: %w\n%s", err, out)
 	}
 	return binary, nil
+}
+
+func testCountIsSet() bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) {
+		set = set || f.Name == "test.count"
+	})
+	return set
+}
+
+func invalidateTestCacheWhenSourcesChange(moduleRoot string) error {
+	return filepath.WalkDir(moduleRoot, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() && path != moduleRoot && strings.HasPrefix(entry.Name(), ".") {
+			return filepath.SkipDir
+		}
+		return nil
+	})
 }
 
 func findModuleRoot() (string, error) {

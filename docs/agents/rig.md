@@ -13,7 +13,9 @@ The rig runs the built `ptparchiver` from start to end and checks what it did. I
 
 `go test ./...` runs the scenarios that need no container: the fake PTP and a watch directory. They run on Linux, macOS, and Windows.
 
-`PTPARCHIVER_BIN=/absolute/path/to/ptparchiver go test ./internal/rig` runs the rig against an existing binary instead of a build of the working tree. Use it to show what another build does.
+`PTPARCHIVER_BIN=/absolute/path/to/ptparchiver go test -count=1 ./internal/rig` runs the rig against an existing binary instead of a build of the working tree. Use it to show what another build does. The runner refuses the variable without `-count=1`, because `go test` cannot see a replaced binary and would show a cached result.
+
+A change to any file of the module makes `go test` run the rig again: the runner reads each directory of the module before it builds.
 
 ## Parts
 
