@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/rs/zerolog"
+
 	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
@@ -69,7 +71,7 @@ func newFakeQBit(t *testing.T, f *fakeQBit) *QBitClient {
 	}))
 	t.Cleanup(srv.Close)
 
-	qb, err := NewQBitClient(t.Context(), config.QBitConfig{URL: srv.URL, Username: "admin", Password: "secret"})
+	qb, err := NewQBitClient(t.Context(), config.QBitConfig{URL: srv.URL, Username: "admin", Password: "secret"}, zerolog.Nop())
 	if err != nil {
 		t.Fatalf("NewQBitClient: %v", err)
 	}

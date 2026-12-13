@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 
 	"github.com/s0up4200/ptparchiver-go/internal/client"
 	"github.com/s0up4200/ptparchiver-go/internal/config"
@@ -157,7 +158,7 @@ func newMoviesArchiver(t *testing.T, source *fakePTP, container config.Container
 	container.Client = "remote"
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"remote": tc}}
 	cfg := testConfig(map[string]config.Container{"movies": container})
-	c, err := NewClient(cfg, "dev", WithClientOpener(opener), WithPTPSource(source))
+	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(source))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -168,7 +169,7 @@ func TestNewClientOpensNoTorrentClient(t *testing.T) {
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"alpha": &fakeTorrentClient{}}}
 	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "alpha"}})
 
-	if _, err := NewClient(cfg, "dev", WithClientOpener(opener), WithPTPSource(newFakePTP(1024))); err != nil {
+	if _, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(newFakePTP(1024))); err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
 	if len(opener.opened) != 0 {
@@ -186,7 +187,7 @@ func TestFetchForContainerOpensAndClosesOnlyTheClientOfThatContainer(t *testing.
 		"movies": {Size: "1T", Client: "alpha"},
 		"shows":  {Size: "1T", Client: "bravo"},
 	})
-	c, err := NewClient(cfg, "dev", WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
+	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -218,7 +219,7 @@ func TestFetchAllGoesOnPastAContainerWhoseClientIsUnreachable(t *testing.T) {
 	})
 	source := newFakePTP(1024)
 	clock := &fakeClock{}
-	c, err := NewClient(cfg, "dev", WithClientOpener(opener), WithPTPSource(source), WithClock(clock))
+	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(source), WithClock(clock))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -251,7 +252,7 @@ func TestFetchAllIsNoErrorWhenAContainerIsSkipped(t *testing.T) {
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"alpha": stalled}}
 	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "alpha", MaxStalled: 3}})
 	source := newFakePTP(1024)
-	c, err := NewClient(cfg, "dev", WithClientOpener(opener), WithPTPSource(source), WithClock(&fakeClock{}))
+	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(source), WithClock(&fakeClock{}))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -266,10 +267,7 @@ func TestFetchAllIsNoErrorWhenAContainerIsSkipped(t *testing.T) {
 
 func TestFetchAllWithoutContainersIsAnErrorThatItLogs(t *testing.T) {
 	var logs bytes.Buffer
-	previous := log.Logger
-	log.Logger = zerolog.New(&logs)
-	t.Cleanup(func() { log.Logger = previous })
-	c, err := NewClient(testConfig(nil), "dev", WithClientOpener(&fakeOpener{}), WithPTPSource(newFakePTP(1024)), WithClock(&fakeClock{}))
+	c, err := NewClient(testConfig(nil), "dev", zerolog.New(&logs), WithClientOpener(&fakeOpener{}), WithPTPSource(newFakePTP(1024)), WithClock(&fakeClock{}))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -292,7 +290,7 @@ func TestFetchAllStopsWhenCancelledBetweenContainers(t *testing.T) {
 	})
 	source := newFakePTP(1024)
 	clock := &fakeClock{onSleep: func(int) { cancel() }}
-	c, err := NewClient(cfg, "dev", WithClientOpener(opener), WithPTPSource(source), WithClock(clock))
+	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(source), WithClock(clock))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -359,7 +357,7 @@ func TestRunOpensTheClientAgainInTheNextCycleAfterAnOutage(t *testing.T) {
 			cancel()
 		}
 	}}
-	c, err := NewClient(cfg, "dev", WithClientOpener(opener), WithPTPSource(newFakePTP(1024)), WithClock(clock))
+	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(newFakePTP(1024)), WithClock(clock))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -376,12 +374,52 @@ func TestRunOpensTheClientAgainInTheNextCycleAfterAnOutage(t *testing.T) {
 	}
 }
 
+func TestNewClientGivesItsLoggerToThePTPSourceAndTheTorrentClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/archive.php":
+			_, _ = w.Write([]byte(`{"Status":"Ok","ContainerID":7,"TorrentID":"12345"}`))
+		case "/torrents.php":
+			_, _ = w.Write([]byte("d4:infod6:lengthi4096e4:name4:Filmee"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", WatchDir: t.TempDir()}})
+	cfg.BaseURL = srv.URL
+	var logs bytes.Buffer
+	c, err := NewClient(cfg, "dev", zerolog.New(&logs).With().Str("mode", "fetch").Logger())
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	if err := c.FetchForContainer(t.Context(), "movies"); err != nil {
+		t.Fatalf("FetchForContainer: %v", err)
+	}
+
+	writers := map[string]string{"status": "the PTP source", "path": "the watch directory client"}
+	for line := range strings.Lines(logs.String()) {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if entry["mode"] != "fetch" {
+			t.Errorf("log line without the mode of the logger: %s", line)
+		}
+		for field := range writers {
+			if _, ok := entry[field]; ok {
+				delete(writers, field)
+			}
+		}
+	}
+	for field, writer := range writers {
+		t.Errorf("no log line with the field %q, so %s did not get the logger", field, writer)
+	}
+}
+
 func TestRunWaitsUntilTheNextRunThatItLogs(t *testing.T) {
 	var logs bytes.Buffer
-	previous := log.Logger
-	log.Logger = zerolog.New(&logs)
-	t.Cleanup(func() { log.Logger = previous })
-
 	ctx, cancel := context.WithCancel(t.Context())
 	start := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	cycleLengths := []time.Duration{10 * time.Minute, 40 * time.Minute, time.Minute}
@@ -397,7 +435,7 @@ func TestRunWaitsUntilTheNextRunThatItLogs(t *testing.T) {
 	source.onFetch = func() { clock.now = clock.now.Add(cycleLengths[len(source.requests)-1]) }
 	opener := &fakeOpener{clients: map[string]client.TorrentClient{"alpha": &fakeTorrentClient{}}}
 	cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "alpha"}})
-	c, err := NewClient(cfg, "dev", WithClientOpener(opener), WithPTPSource(source), WithClock(clock))
+	c, err := NewClient(cfg, "dev", zerolog.New(&logs), WithClientOpener(opener), WithPTPSource(source), WithClock(clock))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -433,7 +471,7 @@ func TestFetchForContainerUsesWatchDirOverClient(t *testing.T) {
 		"both": {Size: "5T", Client: "qbit-local", WatchDir: "/watch"},
 	})
 
-	c, err := NewClient(cfg, "dev", WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
+	c, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener), WithPTPSource(newFakePTP(1024)))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -462,7 +500,7 @@ func TestNewClientRefusesABadBaseURLBeforeOpeningAClient(t *testing.T) {
 			cfg := testConfig(map[string]config.Container{"movies": {Size: "1T", Client: "remote"}})
 			cfg.BaseURL = baseURL
 
-			if _, err := NewClient(cfg, "dev", WithClientOpener(opener)); err == nil {
+			if _, err := NewClient(cfg, "dev", zerolog.Nop(), WithClientOpener(opener)); err == nil {
 				t.Fatal("NewClient succeeded, want an error for the base URL")
 			}
 			if len(opener.opened) != 0 {

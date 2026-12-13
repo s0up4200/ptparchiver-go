@@ -11,7 +11,6 @@ import (
 
 	"github.com/docker/go-units"
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 
 	"github.com/s0up4200/ptparchiver-go/internal/client"
 	"github.com/s0up4200/ptparchiver-go/internal/config"
@@ -80,7 +79,7 @@ type Client struct {
 	log    zerolog.Logger
 }
 
-func NewClient(cfg *config.Config, ver string, opts ...Option) (*Client, error) {
+func NewClient(cfg *config.Config, ver string, logger zerolog.Logger, opts ...Option) (*Client, error) {
 	var options clientOptions
 	for _, opt := range opts {
 		if opt != nil {
@@ -89,10 +88,9 @@ func NewClient(cfg *config.Config, ver string, opts ...Option) (*Client, error) 
 	}
 	opener := options.opener
 	if opener == nil {
-		opener = client.NewOpener(cfg)
+		opener = client.NewOpener(cfg, logger)
 	}
 
-	logger := log.With().Logger()
 	logger.Info().
 		Str("buildVersion", ver).
 		Str("serverVersion", ptp.ServerVersion).
@@ -100,7 +98,7 @@ func NewClient(cfg *config.Config, ver string, opts ...Option) (*Client, error) 
 
 	source := options.source
 	if source == nil {
-		ptpSource, err := ptp.New(cfg.BaseURL, cfg.ApiUser, cfg.ApiKey)
+		ptpSource, err := ptp.New(cfg.BaseURL, cfg.ApiUser, cfg.ApiKey, ptp.WithLogger(logger))
 		if err != nil {
 			return nil, err
 		}

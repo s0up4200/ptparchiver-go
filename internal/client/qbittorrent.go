@@ -7,16 +7,17 @@ import (
 	"strings"
 
 	qbittorrent "github.com/autobrr/go-qbittorrent"
-	"github.com/rs/zerolog/log"
+	"github.com/rs/zerolog"
 
 	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
 type QBitClient struct {
 	client *qbittorrent.Client
+	log    zerolog.Logger
 }
 
-func NewQBitClient(ctx context.Context, cfg config.QBitConfig) (*QBitClient, error) {
+func NewQBitClient(ctx context.Context, cfg config.QBitConfig, logger zerolog.Logger) (*QBitClient, error) {
 	qb := qbittorrent.NewClient(qbittorrent.Config{
 		Host:      cfg.URL,
 		Username:  cfg.Username,
@@ -25,18 +26,16 @@ func NewQBitClient(ctx context.Context, cfg config.QBitConfig) (*QBitClient, err
 		BasicPass: cfg.BasicPass,
 	})
 	if err := qb.LoginCtx(ctx); err != nil {
-		log.Error().Err(err).Str("url", cfg.URL).Msg("failed to login to qbittorrent")
+		logger.Error().Err(err).Str("url", cfg.URL).Msg("failed to login to qbittorrent")
 		return nil, fmt.Errorf("failed to login to qbittorrent: %w", err)
 	}
 
-	log.Debug().Str("url", cfg.URL).Msg("connected to qbittorrent")
-	return &QBitClient{
-		client: qb,
-	}, nil
+	logger.Debug().Str("url", cfg.URL).Msg("connected to qbittorrent")
+	return &QBitClient{client: qb, log: logger}, nil
 }
 
 func (c *QBitClient) AddTorrent(ctx context.Context, torrentData []byte, name string, opts AddOptions) error {
-	log.Debug().
+	c.log.Debug().
 		Str("name", name).
 		Interface("options", opts).
 		Msg("adding torrent to qbittorrent")
@@ -87,7 +86,7 @@ func (c *QBitClient) CountStalledTorrents(ctx context.Context, category string) 
 		Category: category,
 	})
 	if err != nil {
-		log.Error().Err(err).Str("category", category).Msg("failed to get torrents")
+		c.log.Error().Err(err).Str("category", category).Msg("failed to get torrents")
 		return 0, fmt.Errorf("failed to get torrents: %w", err)
 	}
 
@@ -98,7 +97,7 @@ func (c *QBitClient) CountStalledTorrents(ctx context.Context, category string) 
 		}
 	}
 
-	log.Debug().
+	c.log.Debug().
 		Str("category", category).
 		Int("stalledCount", stalledCount).
 		Msg("counted stalled torrents")

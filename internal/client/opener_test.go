@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/rs/zerolog"
 
 	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
@@ -99,7 +102,8 @@ func TestOpenerOpensTheContainerTarget(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tc, err := NewOpener(rig.cfg).Open(t.Context(), tt.container)
+			var logs bytes.Buffer
+			tc, err := NewOpener(rig.cfg, zerolog.New(&logs)).Open(t.Context(), tt.container)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("Open error = %v, want it to contain %q", err, tt.wantErr)
@@ -112,6 +116,14 @@ func TestOpenerOpensTheContainerTarget(t *testing.T) {
 			t.Cleanup(func() { _ = tc.Close() })
 			if got := clientKind(tc); got != tt.wantKind {
 				t.Errorf("Open returned a %s client, want %s", got, tt.wantKind)
+			}
+			if logs.Len() == 0 {
+				t.Error("Open wrote nothing to the logger of the opener")
+			}
+			logs.Reset()
+			_ = tc.AddTorrent(t.Context(), []byte("torrent"), tt.name, AddOptions{TorrentID: "1"})
+			if logs.Len() == 0 {
+				t.Error("the opened client wrote nothing to the logger of the opener when it added a torrent")
 			}
 		})
 	}
@@ -131,7 +143,7 @@ func TestOpenerStopsWhenContextIsCanceled(t *testing.T) {
 
 	for _, name := range []string{"qb", "rt", "dl"} {
 		t.Run(name, func(t *testing.T) {
-			_, err := NewOpener(rig.cfg).Open(ctx, config.Container{Client: name})
+			_, err := NewOpener(rig.cfg, zerolog.Nop()).Open(ctx, config.Container{Client: name})
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("Open error = %v, want context.Canceled", err)
 			}

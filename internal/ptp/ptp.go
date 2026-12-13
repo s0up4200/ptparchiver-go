@@ -17,7 +17,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/docker/go-units"
-	"github.com/rs/zerolog/log"
+	"github.com/rs/zerolog"
 	"github.com/zeebo/bencode"
 )
 
@@ -71,12 +71,20 @@ type Source struct {
 	apiUser    string
 	apiKey     string
 	httpClient *http.Client
+	log        zerolog.Logger
 }
 
 type Option func(*sourceOptions)
 
 type sourceOptions struct {
 	httpClient *http.Client
+	logger     zerolog.Logger
+}
+
+func WithLogger(logger zerolog.Logger) Option {
+	return func(o *sourceOptions) {
+		o.logger = logger
+	}
 }
 
 func WithHTTPClient(hc *http.Client) Option {
@@ -101,6 +109,7 @@ func New(baseURL, apiUser, apiKey string, opts ...Option) (*Source, error) {
 		apiUser:    apiUser,
 		apiKey:     apiKey,
 		httpClient: newHTTPClient(options.httpClient),
+		log:        options.logger,
 	}, nil
 }
 
@@ -258,7 +267,7 @@ func (s *Source) Fetch(ctx context.Context, request FetchRequest) (FetchedTorren
 		return FetchedTorrent{}, fmt.Errorf("invalid torrent payload for %s: %w", fetchResp.TorrentID, err)
 	}
 
-	log.Info().
+	s.log.Info().
 		Str("status", fetchResp.Status).
 		Interface("containerID", fetchResp.ContainerID).
 		Str("torrentID", fetchResp.TorrentID).
@@ -335,7 +344,7 @@ func (s *Source) fetchArchiveAssignment(ctx context.Context, request FetchReques
 	body, err := s.get(ctx, archiveURL, maxArchiveResponseBytes)
 	if err != nil {
 		if isTimeoutError(err) {
-			log.Warn().
+			s.log.Warn().
 				Err(err).
 				Str("container", request.ContainerName).
 				Msg("PTP archive request timed out; outcome unknown and a torrent may have been assigned on PTP")
@@ -348,7 +357,7 @@ func (s *Source) fetchArchiveAssignment(ctx context.Context, request FetchReques
 		return archiveResponse{}, fmt.Errorf("decode fetch response: %w", err)
 	}
 
-	checkScriptVersion(fetchResp.ScriptVersion)
+	s.checkScriptVersion(fetchResp.ScriptVersion)
 
 	if fetchResp.Status != "Ok" {
 		errorMsg := cmp.Or(fetchResp.Error, fetchResp.Message, "unknown error")
@@ -378,7 +387,7 @@ func (s *Source) downloadTorrent(ctx context.Context, torrentID string) ([]byte,
 	return torrentData, nil
 }
 
-func checkScriptVersion(scriptVersion string) {
+func (s *Source) checkScriptVersion(scriptVersion string) {
 	if scriptVersion == "" {
 		return
 	}
@@ -390,18 +399,18 @@ func checkScriptVersion(scriptVersion string) {
 
 	serverVer, err := semver.NewVersion(serverVerStr)
 	if err != nil {
-		log.Warn().Err(err).Str("version", serverVerStr).Msg("invalid server version format")
+		s.log.Warn().Err(err).Str("version", serverVerStr).Msg("invalid server version format")
 		return
 	}
 
 	currentVer, err := semver.NewVersion(ServerVersion)
 	if err != nil {
-		log.Warn().Err(err).Str("version", ServerVersion).Msg("invalid current version format")
+		s.log.Warn().Err(err).Str("version", ServerVersion).Msg("invalid current version format")
 		return
 	}
 
 	if serverVer.GreaterThan(currentVer) {
-		log.Warn().
+		s.log.Warn().
 			Str("currentVersion", currentVer.String()).
 			Str("pythonVersion", serverVer.String()).
 			Msg("newer version of the official Python script is available - check for important changes")

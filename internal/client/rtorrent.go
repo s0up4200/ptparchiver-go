@@ -5,16 +5,17 @@ import (
 	"fmt"
 
 	rtorrent "github.com/autobrr/go-rtorrent"
-	"github.com/rs/zerolog/log"
+	"github.com/rs/zerolog"
 
 	"github.com/s0up4200/ptparchiver-go/internal/config"
 )
 
 type RTorrentClient struct {
 	client *rtorrent.Client
+	log    zerolog.Logger
 }
 
-func NewRTorrentClient(ctx context.Context, cfg config.RTorrConfig) (*RTorrentClient, error) {
+func NewRTorrentClient(ctx context.Context, cfg config.RTorrConfig, logger zerolog.Logger) (*RTorrentClient, error) {
 	rt := rtorrent.NewClient(rtorrent.Config{
 		Addr:      cfg.URL,
 		BasicUser: cfg.BasicUser,
@@ -22,18 +23,16 @@ func NewRTorrentClient(ctx context.Context, cfg config.RTorrConfig) (*RTorrentCl
 	})
 
 	if _, err := rt.Name(ctx); err != nil {
-		log.Error().Err(err).Str("url", cfg.URL).Msg("failed to connect to rtorrent")
+		logger.Error().Err(err).Str("url", cfg.URL).Msg("failed to connect to rtorrent")
 		return nil, fmt.Errorf("failed to connect to rtorrent: %w", err)
 	}
 
-	log.Debug().Str("url", cfg.URL).Msg("connected to rtorrent")
-	return &RTorrentClient{
-		client: rt,
-	}, nil
+	logger.Debug().Str("url", cfg.URL).Msg("connected to rtorrent")
+	return &RTorrentClient{client: rt, log: logger}, nil
 }
 
 func (c *RTorrentClient) AddTorrent(ctx context.Context, torrentData []byte, name string, opts AddOptions) error {
-	log.Debug().
+	c.log.Debug().
 		Str("name", name).
 		Interface("options", opts).
 		Msg("adding torrent to rtorrent")
@@ -81,7 +80,7 @@ func (c *RTorrentClient) CountStalledTorrents(ctx context.Context, category stri
 		}
 	}
 
-	log.Debug().
+	c.log.Debug().
 		Str("category", category).
 		Int("stalledCount", stalledCount).
 		Msg("counted stalled torrents")
