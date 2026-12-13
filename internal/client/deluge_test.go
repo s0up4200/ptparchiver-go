@@ -12,6 +12,8 @@ import (
 type fakeDelugeRPC struct {
 	freeSpace    int64
 	freeSpaceErr error
+	statuses     map[string]*deluge.TorrentStatus
+	statusErr    error
 	addHash      string
 	labelErr     error
 	closeErr     error
@@ -26,6 +28,10 @@ func (f *fakeDelugeRPC) AddTorrentFile(context.Context, string, string, *deluge.
 
 func (f *fakeDelugeRPC) GetFreeSpace(context.Context, string) (int64, error) {
 	return f.freeSpace, f.freeSpaceErr
+}
+
+func (f *fakeDelugeRPC) TorrentsStatus(context.Context, deluge.TorrentState, []string) (map[string]*deluge.TorrentStatus, error) {
+	return f.statuses, f.statusErr
 }
 
 func (f *fakeDelugeRPC) Close() error {
@@ -56,6 +62,21 @@ func TestDelugeGetFreeSpace(t *testing.T) {
 		{name: "zero is a valid reading", rpc: fakeDelugeRPC{freeSpace: 0}, want: 0},
 		{name: "minus one for an invalid path is an error", rpc: fakeDelugeRPC{freeSpace: -1}, wantErr: true},
 		{name: "rpc failure is an error", rpc: fakeDelugeRPC{freeSpaceErr: errors.New("rpc down")}, wantErr: true},
+		{
+			name: "bytes that torrents still have to download are taken off",
+			rpc: fakeDelugeRPC{freeSpace: 5 << 30, statuses: map[string]*deluge.TorrentStatus{
+				"a": {TotalSize: 2 << 30, TotalDone: 1 << 30},
+				"b": {TotalSize: 1 << 30, TotalDone: 1 << 30},
+				"c": {TotalSize: 2 << 30},
+			}},
+			want: 2 << 30,
+		},
+		{
+			name: "more left to download than is free leaves nothing",
+			rpc:  fakeDelugeRPC{freeSpace: 1 << 30, statuses: map[string]*deluge.TorrentStatus{"a": {TotalSize: 2 << 30}}},
+			want: 0,
+		},
+		{name: "torrent list failure is an error", rpc: fakeDelugeRPC{freeSpace: 1 << 30, statusErr: errors.New("rpc down")}, wantErr: true},
 	}
 
 	for _, tt := range tests {

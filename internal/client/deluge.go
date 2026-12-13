@@ -17,6 +17,7 @@ type DelugeClient struct {
 		Connect(context.Context) error
 		AddTorrentFile(ctx context.Context, filename, contents string, options *deluge.Options) (string, error)
 		GetFreeSpace(ctx context.Context, path string) (int64, error)
+		TorrentsStatus(ctx context.Context, state deluge.TorrentState, hashes []string) (map[string]*deluge.TorrentStatus, error)
 		LabelPlugin(ctx context.Context) (*deluge.LabelPlugin, error)
 		Close() error
 	}
@@ -108,7 +109,15 @@ func (c *DelugeClient) GetFreeSpace(ctx context.Context) (uint64, error) {
 		return 0, fmt.Errorf("deluge reported negative free space %d", freeSpace)
 	}
 
-	return uint64(freeSpace), nil
+	statuses, err := c.client.TorrentsStatus(ctx, deluge.StateUnspecified, nil)
+	if err != nil {
+		return 0, fmt.Errorf("failed to get the torrents that still download: %w", err)
+	}
+	for _, status := range statuses {
+		freeSpace -= max(status.TotalSize-status.TotalDone, 0)
+	}
+
+	return uint64(max(freeSpace, 0)), nil
 }
 
 func (c *DelugeClient) Close() error {

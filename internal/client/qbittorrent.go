@@ -68,14 +68,18 @@ func qbitTags(tags []string) string {
 }
 
 func (c *QBitClient) GetFreeSpace(ctx context.Context) (uint64, error) {
-	space, err := c.client.GetFreeSpaceOnDiskCtx(ctx)
+	data, err := c.client.SyncMainDataCtx(ctx, 0)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get free space from qbittorrent: %w", err)
 	}
+	space := data.ServerState.FreeSpaceOnDisk
 	if space < 0 {
 		return 0, fmt.Errorf("qbittorrent reported negative free space %d", space)
 	}
-	return uint64(space), nil
+	for _, torrent := range data.Torrents {
+		space -= max(torrent.AmountLeft, 0)
+	}
+	return uint64(max(space, 0)), nil
 }
 
 func (c *QBitClient) CountStalledTorrents(ctx context.Context, category string) (int, error) {

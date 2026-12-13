@@ -141,9 +141,8 @@ func TestFetchOfATorrentTheClientAlreadyHasIsAnError(t *testing.T) {
 	}
 }
 
-func TestKnownBug65FetchRefusesATorrentThatOnlyFitsWhileAnotherIsNotDownloaded(t *testing.T) {
-	rig.KnownBug(t, 65)
-	for _, tt := range qbittorrentClients() {
+func TestFetchRefusesATorrentThatOnlyFitsWhileAnotherIsNotDownloaded(t *testing.T) {
+	for _, tt := range freeSpaceClients() {
 		t.Run(tt.name, func(t *testing.T) {
 			client := tt.open(t)
 			client.Put(declaredTorrentCalled(t, "not-downloaded", 40*mebibyte), rig.Placement{})

@@ -17,6 +17,7 @@ type fakeQBit struct {
 	mu        sync.Mutex
 	addForms  []map[string]string
 	freeSpace int64
+	leftBytes []int64
 	addStatus int
 	addJSON   string
 	addText   string
@@ -30,7 +31,11 @@ func newFakeQBit(t *testing.T, f *fakeQBit) *QBitClient {
 			_, _ = w.Write([]byte("Ok."))
 		case "/api/v2/sync/maindata":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"rid":1,"server_state":{"free_space_on_disk":%d}}`, f.freeSpace)
+			torrents := make([]string, len(f.leftBytes))
+			for i, left := range f.leftBytes {
+				torrents[i] = fmt.Sprintf(`"hash%d":{"amount_left":%d}`, i, left)
+			}
+			_, _ = fmt.Fprintf(w, `{"rid":1,"torrents":{%s},"server_state":{"free_space_on_disk":%d}}`, strings.Join(torrents, ","), f.freeSpace)
 		case "/api/v2/torrents/add":
 			if err := r.ParseMultipartForm(1 << 20); err != nil {
 				t.Errorf("parse add form: %v", err)
@@ -176,19 +181,22 @@ func TestQBitAddTorrentReportsFailures(t *testing.T) {
 
 func TestQBitGetFreeSpace(t *testing.T) {
 	tests := []struct {
-		name    string
-		reading int64
-		want    uint64
-		wantErr bool
+		name      string
+		reading   int64
+		leftBytes []int64
+		want      uint64
+		wantErr   bool
 	}{
 		{name: "positive", reading: 5 << 30, want: 5 << 30},
 		{name: "zero is a valid reading", reading: 0, want: 0},
 		{name: "negative is an error", reading: -1, wantErr: true},
+		{name: "bytes that torrents still have to download are taken off", reading: 5 << 30, leftBytes: []int64{1 << 30, 0, 2 << 30}, want: 2 << 30},
+		{name: "more left to download than is free leaves nothing", reading: 1 << 30, leftBytes: []int64{2 << 30}, want: 0},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			qb := newFakeQBit(t, &fakeQBit{freeSpace: tt.reading})
+			qb := newFakeQBit(t, &fakeQBit{freeSpace: tt.reading, leftBytes: tt.leftBytes})
 			got, err := qb.GetFreeSpace(t.Context())
 			if tt.wantErr {
 				if err == nil {
