@@ -19,7 +19,41 @@ services:
     <<: *qbittorrent
     image: lscr.io/linuxserver/qbittorrent:5.1.4-r3-ls453
 
+  deluge-2.2.0:
+    image: lscr.io/linuxserver/deluge:2.2.0-ls388
+    ports:
+      - "127.0.0.1::58846"
+    tmpfs:
+      - /downloads:size=64m,mode=1777
+    configs:
+      - source: deluge-core
+        target: /config/core.conf
+        mode: 0644
+      - source: deluge-auth
+        target: /config/auth
+        mode: 0600
+
 configs:
+  deluge-core:
+    content: |
+      {"file": 1, "format": 1}{
+        "allow_remote": true,
+        "auto_managed": false,
+        "dht": false,
+        "download_location": "/downloads",
+        "enabled_plugins": ["Label"],
+        "lsd": false,
+        "natpmp": false,
+        "new_release_check": false,
+        "send_info": false,
+        "upnp": false,
+        "utpex": false
+      }
+
+  deluge-auth:
+    content: |
+      rig:rig:10
+
   qbittorrent:
     content: |
       [BitTorrent]
