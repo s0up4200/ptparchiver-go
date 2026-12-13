@@ -56,6 +56,21 @@ func TestFetchGoesOnBelowMaxStalled(t *testing.T) {
 			assertFetchAdds(t, client, "category: rig-stalled", "maxStalled: 2")
 		})
 	}
+	t.Run("rTorrent/a complete torrent does not count", func(t *testing.T) {
+		client := rig.RTorrent(t)
+		client.Put(declaredTorrentCalled(t, "stalled", mebibyte), rig.Placement{Category: "rig-stalled"})
+		complete := payloadTorrent(t, "TestFetchGoesOnBelowMaxStalled.rTorrent.complete", 256<<10)
+		client.Put(complete, rig.Placement{Category: "rig-stalled", Complete: true})
+
+		assertFetchAdds(t, client, "category: rig-stalled", "maxStalled: 2")
+	})
+}
+
+func TestKnownBug77FetchThroughTheRuTorrentHTTPRPCURLAddsTheTorrent(t *testing.T) {
+	rig.KnownBug(t, 77)
+	client := rig.RTorrentThroughRuTorrent(t)
+
+	assertFetchAdds(t, client)
 }
 
 func assertFetchAdds(t *testing.T, client rig.Client, settings ...string) {

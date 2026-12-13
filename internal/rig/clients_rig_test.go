@@ -17,15 +17,18 @@ func qbittorrentCase(version string) clientCase {
 }
 
 func stalledClients() []clientCase {
-	return qbittorrentClients()
+	return append(qbittorrentClients(), rtorrentCase)
 }
 
 func freeSpaceClients() []clientCase {
 	return append(qbittorrentClients(), delugeCase)
 }
 
-var delugeCase = clientCase{name: "Deluge", open: rig.Deluge}
+var (
+	delugeCase   = clientCase{name: "Deluge", open: rig.Deluge}
+	rtorrentCase = clientCase{name: "rTorrent", open: rig.RTorrent}
+)
 
 func containerClients() []clientCase {
-	return append(qbittorrentClients(), delugeCase)
+	return append(qbittorrentClients(), delugeCase, rtorrentCase)
 }

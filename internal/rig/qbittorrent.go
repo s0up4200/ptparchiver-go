@@ -78,6 +78,9 @@ func (c *qbittorrentClient) Target() Target {
 
 func (c *qbittorrentClient) Put(torrent Torrent, placement Placement) {
 	c.t.Helper()
+	if placement.Complete {
+		c.t.Fatalf("the qBittorrent handle cannot hold torrent %s complete", torrent.Name)
+	}
 	options := &qbt.TorrentAddOptions{Paused: placement.Stopped, Category: placement.Category}
 	if _, err := c.api.AddTorrentFromMemoryCtx(c.t.Context(), torrent.Data, options.Prepare()); err != nil {
 		c.t.Fatalf("put torrent %s in qBittorrent: %v", torrent.Name, err)

@@ -33,7 +33,26 @@ services:
         target: /config/auth
         mode: 0600
 
+  rtorrent-0.16.28:
+    image: crazymax/rtorrent-rutorrent:5.3.25-0.16.28
+    environment:
+      RU_REMOVE_CORE_PLUGINS: "retrackers"
+    ports:
+      - "127.0.0.1::8000"
+      - "127.0.0.1::8080"
+    tmpfs:
+      - /downloads:size=64m,mode=1777
+    configs:
+      - source: rtorrent
+        target: /data/rtorrent/.rtorrent.rc
+        mode: 0644
+
 configs:
+  rtorrent:
+    content: |
+      dht.mode.set = disable
+      protocol.pex.set = no
+
   deluge-core:
     content: |
       {"file": 1, "format": 1}{
