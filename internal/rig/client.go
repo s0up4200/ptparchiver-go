@@ -14,9 +14,10 @@ type Client interface {
 }
 
 type Placement struct {
-	Category string
-	Stopped  bool
-	Complete bool
+	Category    string
+	Stopped     bool
+	Complete    bool
+	Downloading bool
 }
 
 type Target struct {
@@ -25,11 +26,12 @@ type Target struct {
 }
 
 type TorrentState struct {
-	Present  bool
-	Category string
-	Tags     []string
-	Paused   bool
-	Complete bool
+	Present     bool
+	Category    string
+	Tags        []string
+	Paused      bool
+	Complete    bool
+	Downloading bool
 }
 
 func WaitForTorrent(t testing.TB, client Client, torrent Torrent) TorrentState {

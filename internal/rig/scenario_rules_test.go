@@ -55,6 +55,9 @@ func TestFetchGoesOnBelowMaxStalled(t *testing.T) {
 
 			assertFetchAdds(t, client, "category: rig-stalled", "maxStalled: 2")
 		})
+		t.Run(tt.name+"/a downloading torrent does not count", func(t *testing.T) {
+			assertFetchGoesOnWhileATorrentDownloads(t, tt.open(t))
+		})
 	}
 	t.Run("rTorrent/a complete torrent does not count", func(t *testing.T) {
 		client := rig.RTorrent(t)
@@ -64,6 +67,33 @@ func TestFetchGoesOnBelowMaxStalled(t *testing.T) {
 
 		assertFetchAdds(t, client, "category: rig-stalled", "maxStalled: 2")
 	})
+}
+
+func TestKnownBug54FetchGoesOnWhileATorrentDownloadsInRTorrent(t *testing.T) {
+	rig.KnownBug(t, 54)
+
+	assertFetchGoesOnWhileATorrentDownloads(t, rig.RTorrent(t))
+}
+
+func assertFetchGoesOnWhileATorrentDownloads(t *testing.T, client rig.Client) {
+	t.Helper()
+	client.Put(declaredTorrentCalled(t, "stalled", mebibyte), rig.Placement{Category: "rig-stalled"})
+	downloading := payloadTorrent(t, strings.ReplaceAll(t.Name(), "/", ".")+".downloading", rig.MaxPayloadSize)
+	client.Put(downloading, rig.Placement{Category: "rig-stalled", Downloading: true})
+	ptp := rig.NewFakePTP(t)
+	ptp.Script("films", rig.Assign("4242", declaredTorrent(t, mebibyte)))
+
+	result := rig.Fetch(t, clientConfig(t, ptp, client, "category: rig-stalled", "maxStalled: 2"), "films")
+
+	if result.ExitCode != 0 {
+		t.Errorf("exit code = %d, want 0", result.ExitCode)
+	}
+	if fetches := ptp.RequestsTo("/archive.php"); len(fetches) != 1 {
+		t.Errorf("PTP got %d fetch requests, want 1", len(fetches))
+	}
+	if !client.Torrent(downloading).Downloading {
+		t.Error("the torrent no longer downloads, so the fetch did not meet a downloading torrent")
+	}
 }
 
 func TestKnownBug77FetchThroughTheRuTorrentHTTPRPCURLAddsTheTorrent(t *testing.T) {
