@@ -67,6 +67,9 @@ func (c *rtorrentClient) Target() Target {
 func (c *rtorrentClient) Put(torrent Torrent, placement Placement) {
 	c.t.Helper()
 	ctx := c.t.Context()
+	if placement.Downloading && (placement.Stopped || placement.Complete) {
+		c.t.Fatalf("torrent %s can download only when it is started and not complete", torrent.Name)
+	}
 	if placement.Complete {
 		if placement.Stopped || torrent.Payload == nil || strings.ContainsAny(torrent.Name, `/\`) {
 			c.t.Fatalf("rTorrent can hold torrent %s complete only when it is started and has a payload", torrent.Name)
@@ -91,6 +94,12 @@ func (c *rtorrentClient) Put(torrent Torrent, placement Placement) {
 		state := c.Torrent(torrent)
 		return state.Present && state.Paused == placement.Stopped && state.Complete == placement.Complete
 	})
+	if placement.Downloading {
+		seedTo(c.t, torrent, rtorrentService, rtorrentPeer)
+		WaitFor(c.t, "torrent "+torrent.Name+" to download in rTorrent", func() bool {
+			return c.Torrent(torrent).Downloading
+		})
+	}
 }
 
 func (c *rtorrentClient) Torrent(torrent Torrent) TorrentState {
@@ -108,7 +117,17 @@ func (c *rtorrentClient) Torrent(torrent Torrent) TorrentState {
 		if err != nil {
 			c.t.Fatalf("read the state of torrent %s from rTorrent: %v", torrent.Name, err)
 		}
-		return TorrentState{Present: true, Category: found.Label, Paused: state == 0, Complete: found.Completed}
+		status, err := c.api.GetStatus(ctx, found)
+		if err != nil {
+			c.t.Fatalf("read the rates of torrent %s from rTorrent: %v", torrent.Name, err)
+		}
+		return TorrentState{
+			Present:     true,
+			Category:    found.Label,
+			Paused:      state == 0,
+			Complete:    found.Completed,
+			Downloading: !found.Completed && status.DownRate > 0,
+		}
 	}
 	return TorrentState{}
 }

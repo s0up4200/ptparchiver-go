@@ -19,6 +19,10 @@ services:
     <<: *qbittorrent
     image: lscr.io/linuxserver/qbittorrent:5.1.4-r3-ls453
 
+  seeder:
+    <<: *qbittorrent
+    image: lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492
+
   deluge-2.2.0:
     image: lscr.io/linuxserver/deluge:2.2.0-ls388
     ports:
@@ -36,6 +40,7 @@ services:
   rtorrent-0.16.28:
     image: crazymax/rtorrent-rutorrent:5.3.25-0.16.28
     environment:
+      RT_INC_PORT: "50000"
       RU_REMOVE_CORE_PLUGINS: "retrackers"
     ports:
       - "127.0.0.1::8000"
@@ -52,6 +57,7 @@ configs:
     content: |
       dht.mode.set = disable
       protocol.pex.set = no
+      schedule.remove = low_diskspace
 
   deluge-core:
     content: |
@@ -77,6 +83,8 @@ configs:
     content: |
       [BitTorrent]
       Session\DefaultSavePath=/downloads
+      Session\Port=6881
+      Session\BTProtocol=TCP
       Session\DHTEnabled=false
       Session\PeXEnabled=false
       Session\LSDEnabled=false

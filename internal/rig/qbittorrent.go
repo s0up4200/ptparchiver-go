@@ -31,7 +31,8 @@ type qbittorrentAPI struct {
 }
 
 type qbittorrentClient struct {
-	t testing.TB
+	t       testing.TB
+	service string
 	*qbittorrentAPI
 }
 
@@ -39,7 +40,7 @@ func QBittorrent(t testing.TB, version string) Client {
 	t.Helper()
 	service := "qbittorrent-" + version
 	containers.logsOnFailure(t, service)
-	client := &qbittorrentClient{t: t, qbittorrentAPI: openQBittorrent(t, service)}
+	client := &qbittorrentClient{t: t, service: service, qbittorrentAPI: openQBittorrent(t, service)}
 	t.Cleanup(func() {
 		if err := client.api.DeleteTorrentsCtx(context.Background(), []string{"all"}, true); err != nil {
 			t.Errorf("remove the torrents from %s: %v", service, err)
@@ -81,6 +82,9 @@ func (c *qbittorrentClient) Put(torrent Torrent, placement Placement) {
 	if placement.Complete {
 		c.t.Fatalf("the qBittorrent handle cannot hold torrent %s complete", torrent.Name)
 	}
+	if placement.Downloading && placement.Stopped {
+		c.t.Fatalf("torrent %s cannot download while it is stopped", torrent.Name)
+	}
 	options := &qbt.TorrentAddOptions{Paused: placement.Stopped, Category: placement.Category}
 	if _, err := c.api.AddTorrentFromMemoryCtx(c.t.Context(), torrent.Data, options.Prepare()); err != nil {
 		c.t.Fatalf("put torrent %s in qBittorrent: %v", torrent.Name, err)
@@ -96,6 +100,12 @@ func (c *qbittorrentClient) Put(torrent Torrent, placement Placement) {
 		}
 		return len(found) == 1 && found[0].State == settled
 	})
+	if placement.Downloading {
+		seedTo(c.t, torrent, c.service, qbittorrentPeer)
+		WaitFor(c.t, "torrent "+torrent.Name+" to download in qBittorrent", func() bool {
+			return c.Torrent(torrent).Downloading
+		})
+	}
 }
 
 func (c *qbittorrentClient) Torrent(torrent Torrent) TorrentState {
@@ -122,10 +132,11 @@ func (c *qbittorrentClient) Torrent(torrent Torrent) TorrentState {
 	slices.Sort(tags)
 	stopped := []qbt.TorrentState{qbt.TorrentStatePausedDl, qbt.TorrentStateStoppedDl, qbt.TorrentStatePausedUp, qbt.TorrentStateStoppedUp}
 	return TorrentState{
-		Present:  true,
-		Category: found[0].Category,
-		Tags:     tags,
-		Paused:   slices.Contains(stopped, found[0].State),
-		Complete: found[0].AmountLeft == 0,
+		Present:     true,
+		Category:    found[0].Category,
+		Tags:        tags,
+		Paused:      slices.Contains(stopped, found[0].State),
+		Complete:    found[0].AmountLeft == 0,
+		Downloading: found[0].State == qbt.TorrentStateDownloading,
 	}
 }
