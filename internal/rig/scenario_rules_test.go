@@ -126,25 +126,18 @@ func assertRefused(t *testing.T, client rig.Client, torrent rig.Torrent, result 
 }
 
 func TestFetchOfATorrentTheClientAlreadyHasIsAnError(t *testing.T) {
-	client := rig.QBittorrent(t, rig.QBittorrent531)
-	assertFetchOfAHeldTorrentIsAnError(t, client)
-}
+	for _, tt := range qbittorrentClients() {
+		t.Run(tt.name, func(t *testing.T) {
+			client := tt.open(t)
+			torrent := declaredTorrent(t, mebibyte)
+			client.Put(torrent, rig.Placement{})
 
-func TestKnownBug64FetchOfATorrentQBittorrent514AlreadyHasIsAnError(t *testing.T) {
-	rig.KnownBug(t, 64)
-	client := rig.QBittorrent(t, rig.QBittorrent514)
-	assertFetchOfAHeldTorrentIsAnError(t, client)
-}
+			result := fetchInto(t, client, torrent)
 
-func assertFetchOfAHeldTorrentIsAnError(t *testing.T, client rig.Client) {
-	t.Helper()
-	torrent := declaredTorrent(t, mebibyte)
-	client.Put(torrent, rig.Placement{})
-
-	result := fetchInto(t, client, torrent)
-
-	if result.ExitCode == 0 {
-		t.Error("exit code = 0, want an error")
+			if result.ExitCode == 0 {
+				t.Error("exit code = 0, want an error")
+			}
+		})
 	}
 }
 

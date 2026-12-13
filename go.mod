@@ -1,11 +1,11 @@
 module github.com/s0up4200/ptparchiver-go
 
-go 1.27
+go 1.27.0
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/autobrr/go-deluge v1.4.0
-	github.com/autobrr/go-qbittorrent v1.19.0
+	github.com/autobrr/go-qbittorrent v1.20.0
 	github.com/autobrr/go-rtorrent v1.13.0
 	github.com/docker/go-units v0.5.0
 	github.com/rs/zerolog v1.35.1
@@ -15,7 +15,6 @@ require (
 )
 
 require (
-	github.com/Masterminds/semver v1.5.0 // indirect
 	github.com/avast/retry-go v3.0.0+incompatible // indirect
 	github.com/gdm85/go-rencode v0.1.8 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
